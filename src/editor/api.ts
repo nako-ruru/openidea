@@ -68,6 +68,12 @@ export interface EditorDocContext {
    * (VCS, local history, TODO scanning…). JDT class documents support breakpoints.
    */
   virtual?: boolean;
+  /**
+   * A read-only snapshot at a Git revision shown in a diff pane. Its doc id is
+   * a virtual URI that language servers don't know, so LSP goto/hover fails
+   * with `not_found`; fall back to the syntax tree and project index instead.
+   */
+  revision?: boolean;
 }
 
 export interface EditorContribution {

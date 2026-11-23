@@ -490,7 +490,7 @@ async function gotoResolved(
   const doc = docOf(view);
   if (!doc) return;
   const pos = offsetToPos(view.state.doc, offset);
-  let locs: DeclarationTarget[];
+  let locs: DeclarationTarget[] = [];
   let fromSyntax = false;
   const declaration = kind === "definition" || kind === "declaration";
   // A segment of an import path names a file — possibly in a dependency project, which
@@ -549,12 +549,15 @@ async function gotoResolved(
       // An import path is not a name to look up: only its file matters.
       const fb = moduleName ? null : await gotoFallback(view, doc, pos);
       if (superseded()) return;
-      if (!fb) {
+      if (!fb && !doc.revision) {
         reportLspError(view, e, true);
         return;
       }
-      locs = fb;
-      fromSyntax = true;
+      // A revision with no syntax fallback still reaches the index lookup below.
+      if (fb) {
+        locs = fb;
+        fromSyntax = true;
+      }
     }
   }
   // A server that only sees its own root answers the import statement for a name it cannot
@@ -923,9 +926,14 @@ async function probeNavigation(
     try {
       navigable = (await requestNavigation(view, offset, "definition")).length > 0;
     } catch (e) {
-      if (!isUnavailable(e)) throw e;
+      // A revision's doc id is a virtual URI no language server registered, so
+      // goto fails with `not_found` rather than `unavailable`. Still answer from
+      // the syntax tree / project index instead of dropping the link.
+      if (!isUnavailable(e) && !doc.revision) throw e;
       navigable = !!(await gotoFallback(view, doc, pos))?.length;
-      fromSyntax = true;
+      // Keep the index fallback available for revisions: their syntax service
+      // may not cover the language, and the index works from the real path.
+      fromSyntax = !doc.revision;
     }
     if (!navigable && WEB_LANGUAGES.has(doc.language) && !doc.virtual)
       navigable = !!(await lspRequest(() => commands.webGoto(doc.doc, pos)).catch(() => null))?.targets.length;

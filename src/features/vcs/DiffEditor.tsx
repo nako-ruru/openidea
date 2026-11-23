@@ -733,8 +733,11 @@ function TwoPaneDiff({
     const navContext = (att: DocumentAttachment, key: Side): EditorDocContext => {
       const ctx = att.context();
       const shown = key === "a" ? left : right;
-      // The pane resolves links like the file's editor, not like a library document.
-      return shown.type === "rev" && !isIndex(shown) ? { ...ctx, path: shown.path ?? path, virtual: false } : ctx;
+      // The pane resolves links like the file's editor, but its doc is a revision
+      // snapshot (no language server knows it), so navigation must use the index.
+      return shown.type === "rev" && !isIndex(shown)
+        ? { ...ctx, path: shown.path ?? path, virtual: false, revision: true }
+        : ctx;
     };
     const side = (
       att: DocumentAttachment | null,

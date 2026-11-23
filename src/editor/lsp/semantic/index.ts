@@ -312,7 +312,9 @@ const semanticPlugin = ViewPlugin.fromClass(
     async run() {
       const view = this.view;
       const doc = docOf(view);
-      if (!doc || semanticBackoff.active(doc.doc) || !view.dom.isConnected) return;
+      // A revision snapshot has no doc id the server knows; skip the failing
+      // request (syntax highlighting still colours the pane).
+      if (!doc || doc.revision || semanticBackoff.active(doc.doc) || !view.dom.isConnected) return;
       const state = view.state;
       try {
         const tokens = await lspRequest(() => commands.lspSemanticTokens(doc.doc));
