@@ -7,6 +7,7 @@
 import type { ChangeSpec, Text } from "@codemirror/state";
 import type { Location, Pos, Range, SymbolKind, SymbolMatch } from "@/bindings";
 import { call, commands } from "@/platform/ipc";
+import { useProject } from "@/platform/project";
 import { structure, type Locals, type LocalSymbol, type NodeAt } from "@/editor/structure";
 import { comparePos, rangeContains, rangeToOffsets } from "./positions";
 import { tx } from "@/platform/i18n";
@@ -160,7 +161,20 @@ export async function indexDefinitions(path: string, name: string): Promise<Decl
  * revision panes, whose virtual doc no language server has open.
  */
 export async function projectDefinitions(path: string, name: string): Promise<DeclarationTarget[]> {
-  const matches = await call(commands.findSymbols(name, "all", SYMBOL_LIMIT));
+  // findSymbols is a fuzzy search whose bounded candidate pool can drop an exact
+  // match for common names. findSymbolsNamed is an exact lookup within a root,
+  // so try it first (project root covers the reviewed file), then fuzzy as a
+  // fallback for attached roots where an exact lookup wasn't possible.
+  const root = useProject.getState().project?.root;
+  const exact = root ? await call(commands.findSymbolsNamed([name], root)).catch(() => []) : [];
+  const fuzzy = await call(commands.findSymbols(name, "all", SYMBOL_LIMIT)).catch(() => []);
+  const seen = new Set<string>();
+  const matches = [...exact, ...fuzzy].filter((s) => {
+    const key = `${s.path}:${s.range.start.line}:${s.range.start.col}:${s.kind}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   const symbols = filterSymbols(matches, name, "other").filter((s) => compatibleFiles(path, s.path));
   return rankTargets(
     symbols.map((s) => ({ path: s.path, range: s.range, name: s.name, kind: s.kind, container: s.container })),

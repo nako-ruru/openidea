@@ -983,12 +983,12 @@ async function probeNavigation(
     const pos = offsetToPos(view.state.doc, offset);
     let fromSyntax = false;
     if (doc.revision) {
-      // A revision's virtual doc has no server. Decide navigability from the cheap
-      // project index (findSymbols covers all roots) — deterministic and light.
+      // Querying the index on every hover made the underline flicker: symbols the
+      // index hasn't captured (or that fell past its result cap) got no underline
+      // even when they're perfectly navigable. Show the affordance on any word;
+      // the actual target is resolved from the index on click.
       const word = navigationWord(view, offset);
-      const name = word ? view.state.sliceDoc(word.from, word.to) : null;
-      const found = name ? await projectDefinitions(doc.path, name).catch(() => []) : [];
-      navigable = narrowRevisionTargets(view, doc, offset, found).length > 0;
+      navigable = !!word && word.from < word.to;
     } else {
       try {
         navigable = (await requestNavigation(view, offset, "definition")).length > 0;

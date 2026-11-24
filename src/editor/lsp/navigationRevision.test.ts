@@ -81,8 +81,10 @@ describe("navigation in a Git revision pane", () => {
     view.contentDOM.dispatchEvent(
       new MouseEvent("mousemove", { metaKey: true, bubbles: true, clientX: 4, clientY: 4 }),
     );
+    // Revision panes show the link affordance on any identifier; the exact
+    // target is resolved from the index on click, not during hover.
     await vi.waitFor(() => expect(document.querySelector(".cm-lsp-link")).not.toBeNull());
-    expect(findSymbols).toHaveBeenCalled();
+    expect(findSymbols).not.toHaveBeenCalled();
   });
 
   it("jumps to the indexed definition on ⌘-click when the server rejects the virtual doc", async () => {
