@@ -6,10 +6,10 @@ import { tx } from "@/platform/i18n";
 import { gitRevisionUri } from "@/platform/virtualDocs";
 import { workflowSettings } from "@/platform/workflowSettings";
 import { editorService, type EditorInput } from "@/workbench/contributions";
-import { baseName, effectiveKind } from "./model";
+import { baseName, effectiveKind, rootOf } from "./model";
 import { readWorkingText } from "./ops";
 import { changeFileNodes, groupFileNodes, renamedFromPath, stagingSide, type ChangeNode } from "./changes";
-import { currentRepoRoot, repoOf, statusOf } from "./store";
+import { currentRepoRoot, repoOf, statusOf, useVcs } from "./store";
 import { repositoryPath } from "./repositoryPaths";
 import { stagingAreaOn } from "./staging";
 import { stagingVersions } from "./stagingVersions";
@@ -425,8 +425,17 @@ export const isIndex = (s: DiffSide): s is Extract<DiffSide, { type: "rev" }> & 
 export function sideDocumentUri(s: DiffSide, path: string): string | null {
   if (s.type !== "rev" || isIndex(s)) return sideFile(s, path);
   const file = s.path ?? path;
-  const repo = repoOf(file);
-  return repo ? gitRevisionUri(repo, s.rev, file.slice(repo.length + 1)) : null;
+  const state = useVcs.getState();
+  // roots may still be loading when the pane first attaches; the selected repo
+  // and project root are already known, so try them too (see the retry effect).
+  const repo =
+    repoOf(file, state.roots) ??
+    rootOf(
+      file,
+      [state.repo, state.root, ...state.roots].filter((r): r is string => !!r),
+    );
+  if (!repo || !file.startsWith(`${repo}/`)) return null;
+  return gitRevisionUri(repo, s.rev, file.slice(repo.length + 1));
 }
 
 /** The dominant line ending of `text` (`lf` for ties and no breaks), like the backend's detection. */

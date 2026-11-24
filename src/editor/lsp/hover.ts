@@ -65,6 +65,9 @@ export async function requestHover(view: EditorView, pos: number): Promise<Hover
   }
   const doc = docOf(view);
   if (!doc) return null;
+  // A revision's doc id is a virtual URI no server opened; a hover request to it
+  // cannot be answered (and w/plugin doc links is pure noise during review).
+  if (doc.revision) return null;
   const construct = constructAt(view.state, pos, doc.language);
   if (construct)
     return {

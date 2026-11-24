@@ -486,6 +486,9 @@ function TwoPaneDiff({
   const [viewsGen, setViewsGen] = useState(0);
   const version = useVcs((s) => s.version);
   const heads = useVcs((s) => s.heads);
+  // Revision panes need a document built from the repo root; roots load async.
+  // Re-attach when they arrive so the left pane isn't left without navigation.
+  const vcsRoots = useVcs((s) => s.roots.join("\n"));
   const contextKey = JSON.stringify(data.context ?? null);
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -535,7 +538,7 @@ function TwoPaneDiff({
       setAttached(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sidesKey, gitlink, metadataLoading]);
+  }, [sidesKey, gitlink, metadataLoading, vcsRoots]);
 
   const reload = useCallback(async () => {
     if (!attached) return;
@@ -681,12 +684,7 @@ function TwoPaneDiff({
             };
           })()
         : null;
-    const scrollTop =
-      prev && !carry
-        ? scrollTopOf(prev)
-        : !carry
-          ? savedScrollTop(builtKey)
-          : null;
+    const scrollTop = prev && !carry ? scrollTopOf(prev) : !carry ? savedScrollTop(builtKey) : null;
     if (prev) scrollTops.set(builtKey, scrollTopOf(prev));
     prev?.destroy();
     host.textContent = "";

@@ -964,24 +964,28 @@ async function probeNavigation(
   if (!navigable && doc) {
     const pos = offsetToPos(view.state.doc, offset);
     let fromSyntax = false;
-    try {
-      navigable = (await requestNavigation(view, offset, "definition")).length > 0;
-    } catch (e) {
-      // A revision's doc id is a virtual URI no language server registered, so
-      // goto fails with `not_found` rather than `unavailable`. Still answer from
-      // the syntax tree / project index instead of dropping the link.
-      if (!isUnavailable(e) && !doc.revision) throw e;
+    if (doc.revision) {
+      // A revision's blob has no server-open doc: the precise goto (lsp_goto_revision)
+      // opens a transient file and is far too expensive for a ⌘-hover probe on every
+      // symbol (it stalls the server and the whole workspace). Decide navigability
+      // from the cheap syntax tree / project index instead; the exact answer comes
+      // from the goto command only on click.
       navigable = !!(await gotoFallback(view, doc, pos))?.length;
-      // Keep the index fallback available for revisions: their syntax service
-      // may not cover the language, and the index works from the real path.
-      fromSyntax = !doc.revision;
+    } else {
+      try {
+        navigable = (await requestNavigation(view, offset, "definition")).length > 0;
+      } catch (e) {
+        if (!isUnavailable(e)) throw e;
+        navigable = !!(await gotoFallback(view, doc, pos))?.length;
+        fromSyntax = true;
+      }
     }
     if (!navigable && WEB_LANGUAGES.has(doc.language) && !doc.virtual)
       navigable = !!(await lspRequest(() => commands.webGoto(doc.doc, pos)).catch(() => null))?.targets.length;
     // The index answers across dependency roots too (unresolved imports), but a module path
     // segment is a file rather than a name.
     if (!navigable && !fromSyntax) {
-      const moduleName = importModuleName(view, doc, offset);
+      const moduleName = doc.revision ? null : importModuleName(view, doc, offset);
       if (moduleName) navigable = !!(await moduleFile(doc, moduleName).catch(() => null));
       else {
         const word = navigationWord(view, offset);
