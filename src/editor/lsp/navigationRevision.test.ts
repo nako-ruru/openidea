@@ -89,4 +89,44 @@ describe("navigation in a Git revision pane", () => {
     await gotoTargets(view, "definition");
     expect(openFile).toHaveBeenCalledWith("/p/Util.java", { selection: { line: 2, col: 8 }, focus: true });
   });
+
+  it("narrows Go pkg.Name matches to the written import instead of showing a chooser", async () => {
+    view.destroy();
+    const text = 'package sunshine\n\nimport "orbital/pkg/spawn"\n\nfunc go(a string) {\n  return spawn.Spawn(a)\n}\n';
+    view = new EditorView({
+      state: EditorState.create({
+        doc: text,
+        extensions: [
+          lspDoc.of({
+            doc: 2,
+            path: "/p/sunshine/spawn_linux.go",
+            language: "go",
+            uiMode: "Go",
+            readOnly: true,
+            revision: true,
+          }),
+          navigationExtension(),
+        ],
+      }),
+      parent: document.body,
+    });
+    navIndexDefinitions.mockResolvedValue({
+      status: "ok",
+      data: [
+        { path: "/p/sunshine/spawn_linux.go", range: span(6, 0), name: "Spawn", kind: "function", container: null },
+        { path: "/p/pkg/spawn/spawn_linux.go", range: span(9, 0), name: "Spawn", kind: "function", container: null },
+        { path: "/p/sunshine/spawn_darwin.go", range: span(14, 0), name: "Spawn", kind: "function", container: null },
+        { path: "/p/sunshine/spawn_windows.go", range: span(15, 0), name: "Spawn", kind: "function", container: null },
+      ],
+    } as never);
+    const caret = text.indexOf("spawn.Spawn") + "spawn.Spawn".length - 1;
+    view.dispatch({ selection: { anchor: caret } });
+    await gotoTargets(view, "definition");
+    // The import is orbital/pkg/spawn → only that package's targets remain; single → direct jump.
+    expect(openFile).toHaveBeenCalledWith("/p/pkg/spawn/spawn_linux.go", {
+      selection: { line: 9, col: 0 },
+      focus: true,
+    });
+    expect(openFile).toHaveBeenCalledTimes(1);
+  });
 });

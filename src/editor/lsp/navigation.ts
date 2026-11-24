@@ -55,7 +55,8 @@ import {
 } from "@/editor/api";
 import { structure } from "@/editor/structure";
 import { executeAction } from "@/platform/actions";
-import { basename, relativePath, useProject } from "@/platform/project";
+import { basename, dirname, relativePath, useProject } from "@/platform/project";
+import { goImports, goPackageName, signatureRef } from "./docLinks/go";
 import { fileIconName } from "@/ui";
 import { NO_SERVER, debounce, docOf, isUnavailable, lspDoc, lspRequest, reportLspError } from "./lsp";
 import { offsetToPos, rangeContains, rangeToOffsets } from "./positions";
@@ -442,6 +443,42 @@ async function withImportedDeclaration(
   return resolved.length ? resolved : locs;
 }
 
+/**
+ * For a Go `pkg.Name` under the caret, the import path the qualifier binds
+ * (e.g. `spawn` → `orbital/pkg/spawn`). The index fallback finds every symbol
+ * of that name; this narrows it to the package actually written at the caret.
+ */
+function goSelectorImportPath(view: EditorView, doc: EditorDocContext, offset: number): string | null {
+  if (doc.language !== "go") return null;
+  const word = navigationWord(view, offset);
+  if (!word) return null;
+  const { qualifier } = signatureRef(view.state.doc.toString(), word.from, word.to);
+  return qualifier ? (goImports(view.state.doc.toString()).get(qualifier) ?? null) : null;
+}
+
+/** Keep targets under the import path's directory; keep all when the heuristic matches none. */
+function filterTargetsByGoImport<T extends DeclarationTarget>(targets: readonly T[], importPath: string): T[] {
+  const tail = importPath.split("/").filter(Boolean).slice(-2).map(goPackageName);
+  if (!tail.length) return [...targets];
+  const kept = targets.filter((t) => {
+    const dirs = dirname(t.path).split(/[\\/]/).filter(Boolean);
+    return tail.every((seg, i) => dirs[dirs.length - tail.length + i] === seg);
+  });
+  return kept.length ? kept : [...targets];
+}
+
+/** Narrow same-name matches to the package written at the caret in a revision pane. */
+function narrowRevisionTargets<T extends DeclarationTarget>(
+  view: EditorView,
+  doc: EditorDocContext,
+  offset: number,
+  targets: readonly T[],
+): T[] {
+  if (!doc.revision || targets.length < 2) return [...targets];
+  const importPath = goSelectorImportPath(view, doc, offset);
+  return importPath ? filterTargetsByGoImport(targets, importPath) : [...targets];
+}
+
 /** `more` after `first`, without a target whose declaration line is already there. */
 function mergeTargets(first: readonly DeclarationTarget[], more: readonly DeclarationTarget[]): DeclarationTarget[] {
   return dedupeLocations([
@@ -563,6 +600,9 @@ async function gotoResolved(
   // A server that only sees its own root answers the import statement for a name it cannot
   // resolve; the import names the module that declares it, also in an attached project.
   if (declaration && doc.language === "python") locs = await withImportedDeclaration(view, doc, offset, locs);
+  // A revision pane has no server to disambiguate `pkg.Name`; use the written
+  // import to narrow the index's same-name matches to the referenced package.
+  if (declaration) locs = narrowRevisionTargets(view, doc, offset, locs);
   if (graphTargets) locs = mergeTargets(locs, await graphTargets);
   if (streamed && (await streamed.opened())) {
     await streamed.complete(locs);
@@ -597,7 +637,8 @@ async function gotoResolved(
     // module path: a segment is not a symbol name.
     if (declaration && !fromSyntax && !moduleName) {
       const name = nameAt(view, offset);
-      const targets = name ? await indexDefinitions(doc.path, name).catch(() => []) : [];
+      const found = name ? await indexDefinitions(doc.path, name).catch(() => []) : [];
+      const targets = narrowRevisionTargets(view, doc, offset, found);
       if (targets.length) {
         if (isSelfTarget(targets, doc.path, pos)) {
           if (!(await executeAction("find.showUsages"))) showHint(view, "No usages found");
