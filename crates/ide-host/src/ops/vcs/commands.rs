@@ -23,6 +23,31 @@ struct LogAccess {
     cache: PathBuf,
 }
 
+/// The real path a `git-revision:` URI points at (repository + repository-relative path).
+pub(crate) fn revision_uri_path(uri: &str) -> IdeResult<PathBuf> {
+    #[derive(Deserialize)]
+    struct Target {
+        repo: PathBuf,
+        path: PathBuf,
+    }
+    let encoded = uri
+        .strip_prefix("git-revision:")
+        .and_then(|s| s.split('/').next())
+        .ok_or_else(|| ide_core::IdeError::invalid("invalid Git revision URI"))?;
+    if encoded.len() > 32768 || encoded.len() % 2 != 0 || !encoded.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(ide_core::IdeError::invalid("invalid Git revision URI"));
+    }
+    let bytes = (0..encoded.len())
+        .step_by(2)
+        .map(|i| {
+            u8::from_str_radix(&encoded[i..i + 2], 16)
+                .map_err(|_| ide_core::IdeError::invalid("invalid Git revision URI"))
+        })
+        .collect::<IdeResult<Vec<_>>>()?;
+    let target: Target = serde_json::from_slice(&bytes).map_err(|e| ide_core::IdeError::invalid(e.to_string()))?;
+    Ok(target.repo.join(&target.path))
+}
+
 /// Immutable Git objects exposed through the editor's ordinary read-only VFS.
 /// `encoding` re-decodes the blob with it ("Reload with Encoding") instead of
 /// the project's detection.

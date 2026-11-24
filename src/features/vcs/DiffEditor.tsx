@@ -342,6 +342,16 @@ function isStrokeOf(e: KeyboardEvent, actionId: string): boolean {
  */
 const typedSides = new WeakMap<DiffData, { left?: Text; right?: Text }>();
 
+/** Scroll offsets kept across unmount: the diff tab unmounts when another tab is activated. */
+const scrollTops = new Map<string, number>();
+const scrollTopOf = (v: Views) =>
+  v.merge && !v.panes ? (v.merge.dom as HTMLElement).scrollTop : v.b.scrollDOM.scrollTop;
+function savedScrollTop(key: string): number | undefined {
+  const top = scrollTops.get(key);
+  if (scrollTops.size > 100) scrollTops.clear();
+  return top;
+}
+
 function typedSidesOf(data: DiffData): { left?: Text; right?: Text } {
   let typed = typedSides.get(data);
   if (!typed) typedSides.set(data, (typed = {}));
@@ -673,10 +683,11 @@ function TwoPaneDiff({
         : null;
     const scrollTop =
       prev && !carry
-        ? prev.merge && !prev.panes
-          ? (prev.merge.dom as HTMLElement).scrollTop
-          : prev.b.scrollDOM.scrollTop
-        : null;
+        ? scrollTopOf(prev)
+        : !carry
+          ? savedScrollTop(builtKey)
+          : null;
+    if (prev) scrollTops.set(builtKey, scrollTopOf(prev));
     prev?.destroy();
     host.textContent = "";
     const listener = (side: Side, primary = true) =>
@@ -1132,7 +1143,9 @@ function TwoPaneDiff({
 
   useEffect(
     () => () => {
-      viewsRef.current?.destroy();
+      const views = viewsRef.current;
+      if (views) scrollTops.set(views.key, scrollTopOf(views));
+      views?.destroy();
       viewsRef.current = null;
     },
     [],
