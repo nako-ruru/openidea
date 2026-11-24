@@ -531,12 +531,23 @@ async function gotoResolved(
   let locs: DeclarationTarget[] = [];
   let fromSyntax = false;
   const declaration = kind === "definition" || kind === "declaration";
-  // Revision panes have no server-open document: navigate from the project index
-  // only. This is deterministic (no transient didOpen) and never stalls the server.
+  // Revision panes have no server-open document. On click (never on hover) ask the
+  // server to resolve the blob in a transient file for a precise answer; if that
+  // fails or finds nothing, fall back to the project index for this name.
   if (doc.revision && declaration) {
-    const name = nameAt(view, offset);
-    const found = name ? await projectDefinitions(doc.path, name).catch(() => []) : [];
-    const targets = narrowRevisionTargets(view, doc, offset, found);
+    let targets: DeclarationTarget[] = [];
+    try {
+      targets = dedupeLocations(await requestNavigation(view, offset, kind));
+    } catch {
+      // The server can't answer for a virtual doc; index fallback below.
+    }
+    if (superseded()) return;
+    targets = narrowRevisionTargets(view, doc, offset, targets);
+    if (!targets.length) {
+      const name = nameAt(view, offset);
+      const found = name ? await projectDefinitions(doc.path, name).catch(() => []) : [];
+      targets = narrowRevisionTargets(view, doc, offset, found);
+    }
     if (targets.length === 1) {
       await navigateTo(targets[0]!);
       return;
@@ -545,9 +556,9 @@ async function gotoResolved(
       openPopup({
         kind: "list",
         anchor: caretAnchor(view, offset),
-        title: chooserTitle(kind, name, targets.length),
+        title: chooserTitle(kind, nameAt(view, offset), targets.length),
         items: await locationItems(targets),
-        pin: pinToFind(name ?? "", targets),
+        pin: pinToFind(nameAt(view, offset) ?? "", targets),
       });
       return;
     }
