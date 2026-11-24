@@ -64,6 +64,7 @@ import {
   SYNTAX_NOTE,
   declarationFallback,
   indexDefinitions,
+  projectDefinitions,
   isDeclarationName,
   isSelfTarget,
   localHighlights,
@@ -530,6 +531,29 @@ async function gotoResolved(
   let locs: DeclarationTarget[] = [];
   let fromSyntax = false;
   const declaration = kind === "definition" || kind === "declaration";
+  // Revision panes have no server-open document: navigate from the project index
+  // only. This is deterministic (no transient didOpen) and never stalls the server.
+  if (doc.revision && declaration) {
+    const name = nameAt(view, offset);
+    const found = name ? await projectDefinitions(doc.path, name).catch(() => []) : [];
+    const targets = narrowRevisionTargets(view, doc, offset, found);
+    if (targets.length === 1) {
+      await navigateTo(targets[0]!);
+      return;
+    }
+    if (targets.length > 1) {
+      openPopup({
+        kind: "list",
+        anchor: caretAnchor(view, offset),
+        title: chooserTitle(kind, name, targets.length),
+        items: await locationItems(targets),
+        pin: pinToFind(name ?? "", targets),
+      });
+      return;
+    }
+    if (!superseded()) showHint(view, NOT_FOUND[kind]);
+    return;
+  }
   // A segment of an import path names a file — possibly in a dependency project, which
   // neither the single-root server nor the name index resolves.
   const moduleName = declaration ? importModuleName(view, doc, offset) : null;
@@ -586,23 +610,18 @@ async function gotoResolved(
       // An import path is not a name to look up: only its file matters.
       const fb = moduleName ? null : await gotoFallback(view, doc, pos);
       if (superseded()) return;
-      if (!fb && !doc.revision) {
+      if (!fb) {
         reportLspError(view, e, true);
         return;
       }
-      // A revision with no syntax fallback still reaches the index lookup below.
-      if (fb) {
-        locs = fb;
-        fromSyntax = true;
-      }
+      locs = fb;
+      fromSyntax = true;
     }
   }
   // A server that only sees its own root answers the import statement for a name it cannot
   // resolve; the import names the module that declares it, also in an attached project.
   if (declaration && doc.language === "python") locs = await withImportedDeclaration(view, doc, offset, locs);
-  // A revision pane has no server to disambiguate `pkg.Name`; use the written
-  // import to narrow the index's same-name matches to the referenced package.
-  if (declaration) locs = narrowRevisionTargets(view, doc, offset, locs);
+
   if (graphTargets) locs = mergeTargets(locs, await graphTargets);
   if (streamed && (await streamed.opened())) {
     await streamed.complete(locs);
@@ -637,21 +656,7 @@ async function gotoResolved(
     // module path: a segment is not a symbol name.
     if (declaration && !fromSyntax && !moduleName) {
       const name = nameAt(view, offset);
-      // navIndexDefinitions deliberately skips the file's own repository root, so it
-      // can't find a symbol in the project being reviewed. A revision pane must use
-      // findSymbols (via gotoFallback), which covers every root — the same source the
-      // hover probe uses to decide the symbol is navigable.
-      const indexed = name ? await indexDefinitions(doc.path, name).catch(() => []) : [];
-      // navIndexDefinitions skips this file's own root; findSymbols (gotoFallback)
-      // covers every root. Use both so a revision jump works in either case.
-      const viaFallback = doc.revision ? ((await gotoFallback(view, doc, pos)) ?? []) : [];
-      const found = [
-        ...indexed,
-        ...viaFallback.filter(
-          (t) => !indexed.some((i) => i.path === t.path && i.range.start.line === t.range.start.line),
-        ),
-      ];
-      const targets = narrowRevisionTargets(view, doc, offset, found);
+      const targets = name ? await indexDefinitions(doc.path, name).catch(() => []) : [];
       if (targets.length) {
         if (isSelfTarget(targets, doc.path, pos)) {
           if (!(await executeAction("find.showUsages"))) showHint(view, "No usages found");
@@ -978,12 +983,12 @@ async function probeNavigation(
     const pos = offsetToPos(view.state.doc, offset);
     let fromSyntax = false;
     if (doc.revision) {
-      // A revision's blob has no server-open doc: the precise goto (lsp_goto_revision)
-      // opens a transient file and is far too expensive for a ⌘-hover probe on every
-      // symbol (it stalls the server and the whole workspace). Decide navigability
-      // from the cheap syntax tree / project index instead; the exact answer comes
-      // from the goto command only on click.
-      navigable = !!(await gotoFallback(view, doc, pos))?.length;
+      // A revision's virtual doc has no server. Decide navigability from the cheap
+      // project index (findSymbols covers all roots) — deterministic and light.
+      const word = navigationWord(view, offset);
+      const name = word ? view.state.sliceDoc(word.from, word.to) : null;
+      const found = name ? await projectDefinitions(doc.path, name).catch(() => []) : [];
+      navigable = narrowRevisionTargets(view, doc, offset, found).length > 0;
     } else {
       try {
         navigable = (await requestNavigation(view, offset, "definition")).length > 0;

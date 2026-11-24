@@ -3,9 +3,10 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { commands } from "@/platform/ipc";
 
-const { lspGoto, navIndexDefinitions, fsReadText } = vi.hoisted(() => ({
+const { lspGoto, navIndexDefinitions, findSymbols, fsReadText } = vi.hoisted(() => ({
   lspGoto: vi.fn<typeof commands.lspGoto>(),
   navIndexDefinitions: vi.fn<typeof commands.navIndexDefinitions>(),
+  findSymbols: vi.fn<typeof commands.findSymbols>(),
   fsReadText: vi.fn<typeof commands.fsReadText>(async () => ({
     status: "error" as const,
     error: { kind: "notFound" as const, message: "not found" },
@@ -16,7 +17,7 @@ vi.mock("@/platform/ipc", async (orig) => {
   return {
     ...real,
     isTauri: () => true,
-    commands: { ...real.commands, lspGoto, navIndexDefinitions, fsReadText },
+    commands: { ...real.commands, lspGoto, navIndexDefinitions, findSymbols, fsReadText },
   };
 });
 vi.mock("@tauri-apps/api/core", async (orig) => ({
@@ -45,7 +46,7 @@ beforeEach(() => {
     error: { kind: "notFound", message: "2 is not open" },
   });
   // The project index still knows the symbol, reached via the real file path.
-  navIndexDefinitions.mockResolvedValue({
+  findSymbols.mockResolvedValue({
     status: "ok",
     data: [{ path: "/p/Util.java", range: span(2, 8), name: "run", kind: "function", container: null }],
   } as never);
@@ -81,7 +82,7 @@ describe("navigation in a Git revision pane", () => {
       new MouseEvent("mousemove", { metaKey: true, bubbles: true, clientX: 4, clientY: 4 }),
     );
     await vi.waitFor(() => expect(document.querySelector(".cm-lsp-link")).not.toBeNull());
-    expect(navIndexDefinitions).toHaveBeenCalled();
+    expect(findSymbols).toHaveBeenCalled();
   });
 
   it("jumps to the indexed definition on ⌘-click when the server rejects the virtual doc", async () => {
@@ -110,7 +111,7 @@ describe("navigation in a Git revision pane", () => {
       }),
       parent: document.body,
     });
-    navIndexDefinitions.mockResolvedValue({
+    findSymbols.mockResolvedValue({
       status: "ok",
       data: [
         { path: "/p/sunshine/spawn_linux.go", range: span(6, 0), name: "Spawn", kind: "function", container: null },

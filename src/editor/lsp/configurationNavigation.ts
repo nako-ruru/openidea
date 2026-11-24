@@ -145,11 +145,9 @@ export function hasConfigurationNavigation(view: EditorView, offset: number): bo
   );
 }
 
-/** A revision's doc id is a virtual URI no server opened; ask the backend to load its text. */
+/** A revision's virtual doc has no language server; its navigation is index-driven in navigation.ts. */
 function gotoCommand(doc: NonNullable<ReturnType<typeof docOf>>, pos: Pos, kind: GotoKind) {
-  return doc.revision
-    ? () => commands.lspGotoRevision(doc.doc, pos, kind)
-    : () => commands.lspGoto(doc.doc, pos, kind);
+  return () => commands.lspGoto(doc.doc, pos, kind);
 }
 
 export function requestNavigation(view: EditorView, offset: number, kind: GotoKind): Promise<Location[]> {

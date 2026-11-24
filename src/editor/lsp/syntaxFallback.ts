@@ -155,6 +155,20 @@ export async function indexDefinitions(path: string, name: string): Promise<Decl
 }
 
 /**
+ * Definitions named `name` from the whole project index (findSymbols covers every
+ * root, unlike navIndexDefinitions which skips the file's own repository). Used by
+ * revision panes, whose virtual doc no language server has open.
+ */
+export async function projectDefinitions(path: string, name: string): Promise<DeclarationTarget[]> {
+  const matches = await call(commands.findSymbols(name, "all", SYMBOL_LIMIT));
+  const symbols = filterSymbols(matches, name, "other").filter((s) => compatibleFiles(path, s.path));
+  return rankTargets(
+    symbols.map((s) => ({ path: s.path, range: s.range, name: s.name, kind: s.kind, container: s.container })),
+    path,
+  );
+}
+
+/**
  * Go to Declaration without a language server: a certain local definition,
  * otherwise project index symbols with exactly that name (filtered by the
  * syntactic role when the tree tells). Call after `whenSynced`.
