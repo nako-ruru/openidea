@@ -637,7 +637,20 @@ async function gotoResolved(
     // module path: a segment is not a symbol name.
     if (declaration && !fromSyntax && !moduleName) {
       const name = nameAt(view, offset);
-      const found = name ? await indexDefinitions(doc.path, name).catch(() => []) : [];
+      // navIndexDefinitions deliberately skips the file's own repository root, so it
+      // can't find a symbol in the project being reviewed. A revision pane must use
+      // findSymbols (via gotoFallback), which covers every root — the same source the
+      // hover probe uses to decide the symbol is navigable.
+      const indexed = name ? await indexDefinitions(doc.path, name).catch(() => []) : [];
+      // navIndexDefinitions skips this file's own root; findSymbols (gotoFallback)
+      // covers every root. Use both so a revision jump works in either case.
+      const viaFallback = doc.revision ? ((await gotoFallback(view, doc, pos)) ?? []) : [];
+      const found = [
+        ...indexed,
+        ...viaFallback.filter(
+          (t) => !indexed.some((i) => i.path === t.path && i.range.start.line === t.range.start.line),
+        ),
+      ];
       const targets = narrowRevisionTargets(view, doc, offset, found);
       if (targets.length) {
         if (isSelfTarget(targets, doc.path, pos)) {

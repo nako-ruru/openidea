@@ -344,6 +344,8 @@ const typedSides = new WeakMap<DiffData, { left?: Text; right?: Text }>();
 
 /** Scroll offsets kept across unmount: the diff tab unmounts when another tab is activated. */
 const scrollTops = new Map<string, number>();
+/** Reveals already done per input, so a remount restores scroll instead of re-centering. */
+const revealedKeys = new Set<string>();
 const scrollTopOf = (v: Views) =>
   v.merge && !v.panes ? (v.merge.dom as HTMLElement).scrollTop : v.b.scrollDOM.scrollTop;
 function savedScrollTop(key: string): number | undefined {
@@ -924,11 +926,19 @@ function TwoPaneDiff({
         },
       };
       if (scrollTop != null)
-        requestAnimationFrame(() => {
-          // A fitted block scrolls on the merge view; the panes scroll themselves.
-          if (!panes) (mv.dom as HTMLElement).scrollTop = scrollTop;
-          else mv.b.scrollDOM.scrollTop = scrollTop;
-        });
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            // Two frames: the tab may just have been shown, so a single frame can run
+            // before layout and the browser clamps scrollTop back to 0.
+            if (viewsRef.current !== views) return;
+            // A fitted block scrolls on the merge view; the panes scroll themselves.
+            if (!panes) (mv.dom as HTMLElement).scrollTop = scrollTop;
+            else {
+              mv.b.scrollDOM.scrollTop = scrollTop;
+              if (mv.a) mv.a.scrollDOM.scrollTop = scrollTop;
+            }
+          }),
+        );
     } else {
       const main = unifiedOnLeft ? "a" : "b";
       const view = new EditorView({
@@ -1001,7 +1011,12 @@ function TwoPaneDiff({
           view.destroy();
         },
       };
-      if (scrollTop != null) requestAnimationFrame(() => (view.scrollDOM.scrollTop = scrollTop));
+      if (scrollTop != null)
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            if (viewsRef.current === views) view.scrollDOM.scrollTop = scrollTop;
+          }),
+        );
     }
     // The labels and the find bar above side-by-side panes start the right side where its pane
     // does, wherever the divider (dragged, see UnalignedPanes) and the window put it.
@@ -1150,13 +1165,13 @@ function TwoPaneDiff({
   );
 
   // Reveal the requested line (or the first / last difference) once per request.
-  const revealed = useRef<string | null>(null);
   const revealKey =
     data.line == null && !data.reveal ? null : `${input.key}:${data.line}:${data.col}:${data.lineSide}:${data.reveal}`;
   useEffect(() => {
     let v = viewsRef.current?.b;
-    if (!v || revealKey === null || revealed.current === revealKey || !ready) return;
-    revealed.current = revealKey;
+    if (!v || revealKey === null || revealedKeys.has(revealKey) || !ready) return;
+    if (revealedKeys.size > 100) revealedKeys.clear();
+    revealedKeys.add(revealKey);
     let at: number | undefined;
     if (data.line != null) {
       let line = data.line;
