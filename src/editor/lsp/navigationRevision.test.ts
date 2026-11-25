@@ -3,8 +3,9 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { commands } from "@/platform/ipc";
 
-const { lspGoto, fsReadText } = vi.hoisted(() => ({
+const { lspGoto, lspGotoRevision, fsReadText } = vi.hoisted(() => ({
   lspGoto: vi.fn<typeof commands.lspGoto>(),
+  lspGotoRevision: vi.fn<typeof commands.lspGotoRevision>(),
   fsReadText: vi.fn<typeof commands.fsReadText>(async () => ({
     status: "error" as const,
     error: { kind: "notFound" as const, message: "not found" },
@@ -12,7 +13,7 @@ const { lspGoto, fsReadText } = vi.hoisted(() => ({
 }));
 vi.mock("@/platform/ipc", async (orig) => {
   const real = await orig<typeof import("@/platform/ipc")>();
-  return { ...real, isTauri: () => true, commands: { ...real.commands, lspGoto, fsReadText } };
+  return { ...real, isTauri: () => true, commands: { ...real.commands, lspGoto, lspGotoRevision, fsReadText } };
 });
 vi.mock("@tauri-apps/api/core", async (orig) => ({
   ...(await orig<object>()),
@@ -28,22 +29,24 @@ const { provideEditorService } = await import("@/workbench/contributions");
 const openFile = vi.fn(async () => {});
 provideEditorService({ openFile } as never);
 
-/** A revision pane is built from the same extensions as any editor; the backend
- * gives its doc the real file path, so navigation is the ordinary LSP goto. */
-function revisionView(language = "go") {
+let view: EditorView;
+const target = {
+  path: "/usr/local/go/src/net/http/status.go",
+  range: { start: { line: 20, col: 1 }, end: { line: 20, col: 1 } },
+  uri: null,
+};
+function editor(revision: boolean) {
   return new EditorView({
     state: EditorState.create({
       doc: "package p\n\nfunc f() { _ = http.StatusTemporaryRedirect }\n",
       extensions: [
-        lspDoc.of({ doc: 2, path: "/p/sunshine.go", language, uiMode: "Go", readOnly: true }),
+        lspDoc.of({ doc: 2, path: "/p/sunshine.go", language: "go", uiMode: "Go", readOnly: revision, revision }),
         navigationExtension(),
       ],
     }),
     parent: document.body,
   });
 }
-
-let view: EditorView;
 beforeEach(() => {
   usePlatform.setState({ os: "macos" });
   vi.clearAllMocks();
@@ -54,26 +57,25 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("revision pane navigation uses the same LSP path as the editor", () => {
-  it("asks its own doc id via lspGoto and opens the returned target", async () => {
-    view = revisionView();
-    lspGoto.mockResolvedValue({
-      status: "ok",
-      data: [
-        {
-          path: "/usr/local/go/src/net/http/status.go",
-          range: { start: { line: 20, col: 1 }, end: { line: 20, col: 1 } },
-          uri: null,
-        },
-      ],
-    });
+describe("revision navigation is isolated from the worktree document", () => {
+  it("uses the revision command on click and opens its precise target", async () => {
+    view = editor(true);
+    lspGotoRevision.mockResolvedValue({ status: "ok", data: [target] });
+    const caret = view.state.doc.toString().indexOf("StatusTemporaryRedirect") + 3;
+    view.dispatch({ selection: { anchor: caret } });
+    await gotoTargets(view, "definition");
+    expect(lspGotoRevision).toHaveBeenCalledWith(2, expect.objectContaining({ line: 2 }), "definition");
+    expect(lspGoto).not.toHaveBeenCalled();
+    expect(openFile).toHaveBeenCalledWith(target.path, { selection: { line: 20, col: 1 }, focus: true });
+  });
+
+  it("keeps the worktree pane on the ordinary lspGoto path", async () => {
+    view = editor(false);
+    lspGoto.mockResolvedValue({ status: "ok", data: [target] });
     const caret = view.state.doc.toString().indexOf("StatusTemporaryRedirect") + 3;
     view.dispatch({ selection: { anchor: caret } });
     await gotoTargets(view, "definition");
     expect(lspGoto).toHaveBeenCalledWith(2, expect.objectContaining({ line: 2 }), "definition");
-    expect(openFile).toHaveBeenCalledWith("/usr/local/go/src/net/http/status.go", {
-      selection: { line: 20, col: 1 },
-      focus: true,
-    });
+    expect(lspGotoRevision).not.toHaveBeenCalled();
   });
 });

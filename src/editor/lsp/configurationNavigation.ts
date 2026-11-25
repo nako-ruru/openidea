@@ -145,10 +145,12 @@ export function hasConfigurationNavigation(view: EditorView, offset: number): bo
   );
 }
 
-/** Every pane asks its own doc id: revision docs are opened with a real file URI
- * so the server answers goto exactly as it does in the editor/worktree pane. */
+/** A revision's blob is analysed in a transient snapshot; ordinary panes ask
+ * their live document directly. */
 function gotoCommand(doc: NonNullable<ReturnType<typeof docOf>>, pos: Pos, kind: GotoKind) {
-  return () => commands.lspGoto(doc.doc, pos, kind);
+  return doc.revision
+    ? () => commands.lspGotoRevision(doc.doc, pos, kind)
+    : () => commands.lspGoto(doc.doc, pos, kind);
 }
 
 export function requestNavigation(view: EditorView, offset: number, kind: GotoKind): Promise<Location[]> {

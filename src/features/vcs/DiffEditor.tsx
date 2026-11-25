@@ -741,10 +741,16 @@ function TwoPaneDiff({
     const inclusion = includable ? inclusionGutter(path, textA) : [];
     // A revision's document is keyed by its virtual URI, but relative links and index
     // fallbacks must resolve against the file the pane shows, not that URI.
-    // Both panes hand their open document's own context to every contribution —
-    // identical code paths. A revision doc carries the real file path in `ctx.path`
-    // (set by the backend), so the language server treats it like the file itself.
-    const navContext = (att: DocumentAttachment, _key: Side): EditorDocContext => att.context();
+    const navContext = (att: DocumentAttachment, key: Side): EditorDocContext => {
+      const ctx = att.context();
+      const shown = key === "a" ? left : right;
+      // Keep the revision's independent document identity, but resolve links and
+      // index fallbacks against the real file. Its LSP requests use a transient
+      // snapshot of the blob, so this never collides with the worktree document.
+      return shown.type === "rev" && !isIndex(shown)
+        ? { ...ctx, path: shown.path ?? path, virtual: false, revision: true }
+        : ctx;
+    };
     const side = (
       att: DocumentAttachment | null,
       editable: boolean,

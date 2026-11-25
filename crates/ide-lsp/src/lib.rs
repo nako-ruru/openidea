@@ -3251,6 +3251,77 @@ impl LspManager {
         Ok(converter.text_edits(&path_to_snapshot, edits.unwrap_or_default()))
     }
 
+    /// Go to a definition from revision text without opening a second persistent
+    /// document at the real path (which would collide with the worktree doc).
+    /// The transient snapshot is closed as soon as the answer is converted.
+    pub async fn goto_text(
+        &self,
+        path: &Path,
+        language: &LanguageId,
+        text: &str,
+        pos: Pos,
+        kind: GotoKind,
+    ) -> IdeResult<Vec<Location>> {
+        let (method, cap, feature) = goto_method(kind);
+        let targets = self
+            .snapshot_targets(path, language, feature, |c| c.has(cap))
+            .await?;
+        let t = &targets[0];
+        let snapshot = scope::snapshot_path_visible(path, "revisiongoto")?;
+        let mut opened = scope::TransientFiles::empty(self, t);
+        opened.hold(&snapshot, language, text);
+        let params = json!({ "textDocument": { "uri": opened.files[0].1 }, "position": pos });
+        let response: Option<lsp::GotoDefinitionResponse> =
+            self.call(t, method, params, None, DEFAULT_TIMEOUT).await?;
+        let mut locs =
+            convert::goto_response(&self.conv(t.enc()), response.unwrap_or(lsp::GotoDefinitionResponse::Array(Vec::new())));
+        for loc in &mut locs {
+            if loc.path.as_ref() == snapshot.as_path() {
+                loc.path = path.to_path_buf().into();
+                loc.uri = None;
+            }
+        }
+        Ok(locs)
+    }
+
+    /// Semantic tokens for revision text, in that text's own coordinates. A
+    /// transient snapshot avoids sharing the real file URI with the worktree
+    /// document, so the two panes never overwrite each other's server state.
+    pub async fn semantic_tokens_text(
+        &self,
+        path: &Path,
+        language: &LanguageId,
+        text: &str,
+    ) -> IdeResult<Option<SemanticTokens>> {
+        let targets = self
+            .snapshot_targets(path, language, "semantic tokens", |c| {
+                c.semantic_tokens_full() && c.semantic_legend.is_some()
+            })
+            .await?;
+        let t = &targets[0];
+        let snapshot = scope::snapshot_path_visible(path, "revisionsemantic")?;
+        let mut opened = scope::TransientFiles::empty(self, t);
+        opened.hold(&snapshot, language, text);
+        let params = json!({ "textDocument": { "uri": opened.files[0].1 } });
+        let response: Option<Value> = self
+            .call_retrying(t, "textDocument/semanticTokens/full", params, DEFAULT_TIMEOUT)
+            .await?;
+        let Some(data) = response.as_ref().and_then(|v| v.get("data")).and_then(Value::as_array) else {
+            return Ok(None);
+        };
+        let data: Vec<i64> = data.iter().map(|n| n.as_i64().unwrap_or(0)).collect();
+        let (enc, legend) = {
+            let caps = t.caps();
+            (caps.encoding, caps.semantic_legend.clone().unwrap_or_default())
+        };
+        let revision_text = Arc::new(DocText::new(text));
+        Ok(Some(SemanticTokens {
+            data: convert::decode_semantic_tokens(&data, enc, Some(revision_text.as_ref())),
+            token_types: legend.0,
+            token_modifiers: legend.1,
+        }))
+    }
+
     pub async fn format(&self, doc: DocId, range: Option<Range>, options: FormatOptions) -> IdeResult<Vec<TextEdit>> {
         let (method, cap, feature) = match range {
             None => ("textDocument/formatting", "documentFormattingProvider", "formatting"),

@@ -65,6 +65,9 @@ export async function requestHover(view: EditorView, pos: number): Promise<Hover
   }
   const doc = docOf(view);
   if (!doc) return null;
+  // Revision docs keep a virtual identity; declaration previews come from the
+  // navigation probe, while a direct hover request cannot target that identity.
+  if (doc.revision) return null;
   const construct = constructAt(view.state, pos, doc.language);
   if (construct)
     return {

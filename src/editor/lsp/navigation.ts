@@ -493,6 +493,33 @@ async function gotoResolved(
   let locs: DeclarationTarget[] = [];
   let fromSyntax = false;
   const declaration = kind === "definition" || kind === "declaration";
+  if (doc.revision && declaration) {
+    // The expensive transient snapshot is only created on click, never on hover.
+    let targets: DeclarationTarget[] = [];
+    try {
+      targets = dedupeLocations(await requestNavigation(view, offset, kind));
+    } catch {
+      // Fall back to the syntax tree / project index below.
+    }
+    if (superseded()) return;
+    if (!targets.length) targets = (await gotoFallback(view, doc, pos)) ?? [];
+    if (targets.length === 1) {
+      await navigateTo(targets[0]!);
+      return;
+    }
+    if (targets.length > 1) {
+      openPopup({
+        kind: "list",
+        anchor: caretAnchor(view, offset),
+        title: chooserTitle(kind, nameAt(view, offset), targets.length),
+        items: await locationItems(targets),
+        pin: pinToFind(nameAt(view, offset) ?? "", targets),
+      });
+      return;
+    }
+    if (!superseded()) showHint(view, NOT_FOUND[kind]);
+    return;
+  }
   // A segment of an import path names a file — possibly in a dependency project, which
   // neither the single-root server nor the name index resolves.
   const moduleName = declaration ? importModuleName(view, doc, offset) : null;
@@ -921,12 +948,19 @@ async function probeNavigation(
   if (!navigable && doc) {
     const pos = offsetToPos(view.state.doc, offset);
     let fromSyntax = false;
-    try {
-      navigable = (await requestNavigation(view, offset, "definition")).length > 0;
-    } catch (e) {
-      if (!isUnavailable(e)) throw e;
-      navigable = !!(await gotoFallback(view, doc, pos))?.length;
-      fromSyntax = true;
+    if (doc.revision) {
+      // Hover must stay cheap: the precise revision request opens a transient
+      // server document and belongs to click only. Underline identifiers here.
+      const word = navigationWord(view, offset);
+      navigable = !!word && word.from < word.to;
+    } else {
+      try {
+        navigable = (await requestNavigation(view, offset, "definition")).length > 0;
+      } catch (e) {
+        if (!isUnavailable(e)) throw e;
+        navigable = !!(await gotoFallback(view, doc, pos))?.length;
+        fromSyntax = true;
+      }
     }
     if (!navigable && WEB_LANGUAGES.has(doc.language) && !doc.virtual)
       navigable = !!(await lspRequest(() => commands.webGoto(doc.doc, pos)).catch(() => null))?.targets.length;

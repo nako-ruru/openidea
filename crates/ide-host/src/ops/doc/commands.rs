@@ -17,18 +17,10 @@ pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> IdeResult<T> + Send
 #[command(trust = always)]
 pub async fn doc_open_virtual(host: &Host, window: &str, uri: String) -> IdeResult<DocumentInfo> {
     let project = host.project(window)?;
-    let vd = crate::ops::lsp::lsp_virtual_document(host, window, uri.clone()).await?;
-    // A Git revision's blob keeps its virtual key (stable identity, HEAD text)
-    // but is presented to the language server at the real file path — exactly
-    // like IDEA's LightVirtualFile with the original path. gopls then parses and
-    // colours it as the file itself, identical to the editor/worktree pane.
-    let lsp_path =
-        if uri.starts_with("git-revision:") { crate::ops::vcs::revision_uri_path(&uri)? } else { PathBuf::from(&uri) };
-    let path_string = ide_core::ipc_path::to_ipc(&lsp_path);
+    let vd = crate::ops::lsp::lsp_virtual_document(host, window, uri).await?;
     blocking(move || {
-        project.documents.open_virtual_at(
-            &uri,
-            &path_string,
+        project.documents.open_virtual(
+            &vd.uri,
             vd.language_id,
             &vd.text,
             &vd.encoding,
