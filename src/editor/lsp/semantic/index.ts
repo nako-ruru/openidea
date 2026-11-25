@@ -35,6 +35,41 @@ import "./javascript";
 
 const semanticBackoff = featureBackoff();
 
+/**
+ * Reuse a sibling document's semantic tokens for a revision pane: the two are
+ * the same file at different versions, so tokens for lines whose text is
+ * unchanged apply at the same words. Map each token's line by matching source
+ * lines, dropping tokens on lines that no longer exist identically.
+ */
+export function remapTokens(tokens: SemanticTokens, revision: Text, sibling: string): SemanticTokens {
+  const lines = sibling.split("\n");
+  const used = new Set<number>();
+  const map = new Map<number, number>();
+  let searchFrom = 0;
+  for (let r = 0; r < revision.lines; r++) {
+    const text = revision.line(r + 1).text;
+    let found = -1;
+    for (let s = searchFrom; s < lines.length; s++) {
+      if (!used.has(s) && lines[s] === text) {
+        found = s;
+        break;
+      }
+    }
+    if (found >= 0) {
+      map.set(found, r);
+      used.add(found);
+      searchFrom = found + 1;
+    }
+  }
+  const data: number[] = [];
+  for (let i = 0; i + 4 < tokens.data.length; i += 5) {
+    const to = map.get(tokens.data[i]!);
+    if (to === undefined) continue;
+    data.push(to, tokens.data[i + 1]!, tokens.data[i + 2]!, tokens.data[i + 3]!, tokens.data[i + 4]!);
+  }
+  return { ...tokens, data };
+}
+
 const TYPE_CLASS: Record<string, string> = {
   type: "type",
   class: "type",
@@ -315,11 +350,13 @@ const semanticPlugin = ViewPlugin.fromClass(
       if (!doc || semanticBackoff.active(doc.doc) || !view.dom.isConnected) return;
       const state = view.state;
       try {
-        // The revision doc is a real backend DocId the server opened via didOpen,
-        // so it can answer semantic tokens too — colour matches the editor's pane.
-        const tokens = await lspRequest(() => commands.lspSemanticTokens(doc.doc));
+        // A revision's virtual URI isn't a real server document, so reuse the
+        // sibling worktree doc's semantic tokens and map their lines onto this
+        // version of the file. Otherwise ask the doc's own server.
+        const fromWorktree = doc.revision && doc.worktreeDoc != null && doc.worktreeText != null;
+        const tokens = await lspRequest(() => commands.lspSemanticTokens(fromWorktree ? doc.worktreeDoc! : doc.doc));
         if (view.state.doc !== state.doc) return this.refresh();
-        this.decorate(state.doc, tokens);
+        this.decorate(state.doc, fromWorktree && tokens ? remapTokens(tokens, state.doc, doc.worktreeText!) : tokens);
       } catch (e) {
         // A revision doc may not be known to every server; back off on any error
         // so a failing request isn't retried on every refresh.
