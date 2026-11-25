@@ -480,6 +480,23 @@ function narrowRevisionTargets<T extends DeclarationTarget>(
   return importPath ? filterTargetsByGoImport(targets, importPath) : [...targets];
 }
 
+/** The same word's position in the worktree text, matched by its full source line. */
+function relocateToWorktree(view: EditorView, offset: number, worktree: string): Pos | null {
+  const word = navigationWord(view, offset);
+  if (!word) return null;
+  const line = view.state.doc.lineAt(word.from);
+  const col = word.from - line.from;
+  const text = worktree.split("\n");
+  const at = text.findIndex((l) => l === line.text);
+  if (at >= 0) return { line: at, col };
+  // Line moved or changed: find the word itself.
+  const name = view.state.sliceDoc(word.from, word.to);
+  const idx = worktree.indexOf(name);
+  if (idx < 0) return null;
+  const before = worktree.slice(0, idx);
+  return { line: before.split("\n").length - 1, col: idx - (before.lastIndexOf("\n") + 1) };
+}
+
 /** `more` after `first`, without a target whose declaration line is already there. */
 function mergeTargets(first: readonly DeclarationTarget[], more: readonly DeclarationTarget[]): DeclarationTarget[] {
   return dedupeLocations([
@@ -543,6 +560,20 @@ async function gotoResolved(
     }
     if (superseded()) return;
     targets = narrowRevisionTargets(view, doc, offset, targets);
+    if (!targets.length && doc.worktreeDoc != null && doc.worktreeText != null) {
+      // Standard-library / external symbols (http.Transport, http.StatusTemporaryRedirect)
+      // aren't in the project index. The sibling worktree pane has a live LSP doc;
+      // locate the same word there and ask that server for the precise definition.
+      const relocated = relocateToWorktree(view, offset, doc.worktreeText);
+      if (relocated != null) {
+        try {
+          targets = dedupeLocations(await lspRequest(() => commands.lspGoto(doc.worktreeDoc!, relocated, kind)));
+        } catch {
+          // fall through to index
+        }
+      }
+    }
+    if (superseded()) return;
     if (!targets.length) {
       const name = nameAt(view, offset);
       const found = name ? await projectDefinitions(doc.path, name).catch(() => []) : [];

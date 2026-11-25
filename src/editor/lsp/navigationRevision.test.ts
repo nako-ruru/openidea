@@ -3,8 +3,9 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { commands } from "@/platform/ipc";
 
-const { lspGoto, navIndexDefinitions, findSymbols, fsReadText } = vi.hoisted(() => ({
+const { lspGoto, lspGotoRevision, navIndexDefinitions, findSymbols, fsReadText } = vi.hoisted(() => ({
   lspGoto: vi.fn<typeof commands.lspGoto>(),
+  lspGotoRevision: vi.fn<typeof commands.lspGotoRevision>(),
   navIndexDefinitions: vi.fn<typeof commands.navIndexDefinitions>(),
   findSymbols: vi.fn<typeof commands.findSymbols>(),
   fsReadText: vi.fn<typeof commands.fsReadText>(async () => ({
@@ -17,7 +18,7 @@ vi.mock("@/platform/ipc", async (orig) => {
   return {
     ...real,
     isTauri: () => true,
-    commands: { ...real.commands, lspGoto, navIndexDefinitions, findSymbols, fsReadText },
+    commands: { ...real.commands, lspGoto, lspGotoRevision, navIndexDefinitions, findSymbols, fsReadText },
   };
 });
 vi.mock("@tauri-apps/api/core", async (orig) => ({
@@ -41,6 +42,10 @@ beforeEach(() => {
   usePlatform.setState({ os: "macos" });
   vi.clearAllMocks();
   // A revision's virtual doc id is unknown to the language server.
+  lspGotoRevision.mockResolvedValue({
+    status: "error",
+    error: { kind: "notFound", message: "2 is not open" },
+  });
   lspGoto.mockResolvedValue({
     status: "error",
     error: { kind: "notFound", message: "2 is not open" },
@@ -91,6 +96,43 @@ describe("navigation in a Git revision pane", () => {
     view.dispatch({ selection: { anchor: 1 } });
     await gotoTargets(view, "definition");
     expect(openFile).toHaveBeenCalledWith("/p/Util.java", { selection: { line: 2, col: 8 }, focus: true });
+  });
+
+  it("uses the sibling worktree LSP doc for a standard-library symbol", async () => {
+    view.destroy();
+    const text = "package p\n\nfunc f() {\n  _ = http.StatusTemporaryRedirect\n}\n";
+    view = new EditorView({
+      state: EditorState.create({
+        doc: text,
+        extensions: [
+          lspDoc.of({
+            doc: 2,
+            path: "/p/main.go",
+            language: "go",
+            uiMode: "Go",
+            readOnly: true,
+            revision: true,
+            worktreeDoc: 9,
+            worktreeText: "package p\n\n// more lines\nfunc f() {\n  _ = http.StatusTemporaryRedirect\n}\n",
+          }),
+          navigationExtension(),
+        ],
+      }),
+      parent: document.body,
+    });
+    lspGoto.mockResolvedValue({
+      status: "ok",
+      data: [{ path: "/usr/local/go/src/net/http/status.go", range: span(20, 1), uri: null }],
+    });
+    findSymbols.mockResolvedValue({ status: "ok", data: [] } as never);
+    const caret = text.indexOf("StatusTemporaryRedirect") + 3;
+    view.dispatch({ selection: { anchor: caret } });
+    await gotoTargets(view, "definition");
+    expect(lspGoto).toHaveBeenCalledWith(9, expect.objectContaining({ line: 4 }), "definition");
+    expect(openFile).toHaveBeenCalledWith("/usr/local/go/src/net/http/status.go", {
+      selection: { line: 20, col: 1 },
+      focus: true,
+    });
   });
 
   it("narrows Go pkg.Name matches to the written import instead of showing a chooser", async () => {

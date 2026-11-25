@@ -74,6 +74,10 @@ export interface EditorDocContext {
    * with `not_found`; fall back to the syntax tree and project index instead.
    */
   revision?: boolean;
+  /** The sibling worktree pane's live doc + text: lets a revision click reuse its
+   * language-server document by relocating the symbol to the same line there. */
+  worktreeDoc?: number;
+  worktreeText?: string;
 }
 
 export interface EditorContribution {
