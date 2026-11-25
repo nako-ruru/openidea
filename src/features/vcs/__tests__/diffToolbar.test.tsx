@@ -46,7 +46,8 @@ vi.mock("@/editor/api", async (importOriginal) => ({
       extension: [],
       context: () => ({
         doc: revision ? 2 : 1,
-        path,
+        // The backend gives a revision doc the real file path so LSP sees it as the file.
+        path: revision ? "/p/a.ts" : path,
         language: "plaintext",
         uiMode: null,
         readOnly: revision,
@@ -233,7 +234,8 @@ describe("Diff toolbar", () => {
       const [left, right] = mounted.container.querySelectorAll(".cm-content");
       expect(left!.getAttribute("data-diff-doc")).toBe("2");
       expect(right!.getAttribute("data-diff-doc")).toBe("1");
-      expect(diffExtensions).toHaveBeenCalledWith(expect.objectContaining({ doc: 2, path: "/p/a.ts", virtual: false }));
+      // Both panes pass their own document context unchanged — identical code path.
+      expect(diffExtensions).toHaveBeenCalledWith(expect.objectContaining({ doc: 2, path: "/p/a.ts" }));
     } finally {
       mounted.unmount();
       off();

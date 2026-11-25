@@ -55,8 +55,7 @@ import {
 } from "@/editor/api";
 import { structure } from "@/editor/structure";
 import { executeAction } from "@/platform/actions";
-import { basename, dirname, relativePath, useProject } from "@/platform/project";
-import { goImports, goPackageName, signatureRef } from "./docLinks/go";
+import { basename, relativePath, useProject } from "@/platform/project";
 import { fileIconName } from "@/ui";
 import { NO_SERVER, debounce, docOf, isUnavailable, lspDoc, lspRequest, reportLspError } from "./lsp";
 import { offsetToPos, rangeContains, rangeToOffsets } from "./positions";
@@ -64,7 +63,6 @@ import {
   SYNTAX_NOTE,
   declarationFallback,
   indexDefinitions,
-  projectDefinitions,
   isDeclarationName,
   isSelfTarget,
   localHighlights,
@@ -444,59 +442,6 @@ async function withImportedDeclaration(
   return resolved.length ? resolved : locs;
 }
 
-/**
- * For a Go `pkg.Name` under the caret, the import path the qualifier binds
- * (e.g. `spawn` → `orbital/pkg/spawn`). The index fallback finds every symbol
- * of that name; this narrows it to the package actually written at the caret.
- */
-function goSelectorImportPath(view: EditorView, doc: EditorDocContext, offset: number): string | null {
-  if (doc.language !== "go") return null;
-  const word = navigationWord(view, offset);
-  if (!word) return null;
-  const { qualifier } = signatureRef(view.state.doc.toString(), word.from, word.to);
-  return qualifier ? (goImports(view.state.doc.toString()).get(qualifier) ?? null) : null;
-}
-
-/** Keep targets under the import path's directory; keep all when the heuristic matches none. */
-function filterTargetsByGoImport<T extends DeclarationTarget>(targets: readonly T[], importPath: string): T[] {
-  const tail = importPath.split("/").filter(Boolean).slice(-2).map(goPackageName);
-  if (!tail.length) return [...targets];
-  const kept = targets.filter((t) => {
-    const dirs = dirname(t.path).split(/[\\/]/).filter(Boolean);
-    return tail.every((seg, i) => dirs[dirs.length - tail.length + i] === seg);
-  });
-  return kept.length ? kept : [...targets];
-}
-
-/** Narrow same-name matches to the package written at the caret in a revision pane. */
-function narrowRevisionTargets<T extends DeclarationTarget>(
-  view: EditorView,
-  doc: EditorDocContext,
-  offset: number,
-  targets: readonly T[],
-): T[] {
-  if (!doc.revision || targets.length < 2) return [...targets];
-  const importPath = goSelectorImportPath(view, doc, offset);
-  return importPath ? filterTargetsByGoImport(targets, importPath) : [...targets];
-}
-
-/** The same word's position in the worktree text, matched by its full source line. */
-function relocateToWorktree(view: EditorView, offset: number, worktree: string): Pos | null {
-  const word = navigationWord(view, offset);
-  if (!word) return null;
-  const line = view.state.doc.lineAt(word.from);
-  const col = word.from - line.from;
-  const text = worktree.split("\n");
-  const at = text.findIndex((l) => l === line.text);
-  if (at >= 0) return { line: at, col };
-  // Line moved or changed: find the word itself.
-  const name = view.state.sliceDoc(word.from, word.to);
-  const idx = worktree.indexOf(name);
-  if (idx < 0) return null;
-  const before = worktree.slice(0, idx);
-  return { line: before.split("\n").length - 1, col: idx - (before.lastIndexOf("\n") + 1) };
-}
-
 /** `more` after `first`, without a target whose declaration line is already there. */
 function mergeTargets(first: readonly DeclarationTarget[], more: readonly DeclarationTarget[]): DeclarationTarget[] {
   return dedupeLocations([
@@ -548,59 +493,6 @@ async function gotoResolved(
   let locs: DeclarationTarget[] = [];
   let fromSyntax = false;
   const declaration = kind === "definition" || kind === "declaration";
-  // Revision panes have no server-open document. On click (never on hover) ask the
-  // server to resolve the blob in a transient file for a precise answer; if that
-  // fails or finds nothing, fall back to the project index for this name.
-  if (doc.revision && declaration) {
-    let targets: DeclarationTarget[] = [];
-    // Fast path first: the sibling worktree pane has a live, server-open doc, so
-    // asking it resolves instantly (just like a click in the right pane) and also
-    // covers standard-library symbols that aren't in the project index.
-    if (doc.worktreeDoc != null && doc.worktreeText != null) {
-      const relocated = relocateToWorktree(view, offset, doc.worktreeText);
-      if (relocated != null) {
-        try {
-          targets = dedupeLocations(await lspRequest(() => commands.lspGoto(doc.worktreeDoc!, relocated, kind)));
-        } catch {
-          // fall through
-        }
-      }
-    }
-    if (superseded()) return;
-    // Slow path: load the revision blob into a transient file and ask the server.
-    // Only when the worktree doc could not answer — a click that used to wait for
-    // this timeout first now returns in milliseconds for the common case.
-    if (!targets.length) {
-      try {
-        targets = dedupeLocations(await requestNavigation(view, offset, kind));
-      } catch {
-        // The server can't answer for a virtual doc; index fallback below.
-      }
-    }
-    if (superseded()) return;
-    targets = narrowRevisionTargets(view, doc, offset, targets);
-    if (!targets.length) {
-      const name = nameAt(view, offset);
-      const found = name ? await projectDefinitions(doc.path, name).catch(() => []) : [];
-      targets = narrowRevisionTargets(view, doc, offset, found);
-    }
-    if (targets.length === 1) {
-      await navigateTo(targets[0]!);
-      return;
-    }
-    if (targets.length > 1) {
-      openPopup({
-        kind: "list",
-        anchor: caretAnchor(view, offset),
-        title: chooserTitle(kind, nameAt(view, offset), targets.length),
-        items: await locationItems(targets),
-        pin: pinToFind(nameAt(view, offset) ?? "", targets),
-      });
-      return;
-    }
-    if (!superseded()) showHint(view, NOT_FOUND[kind]);
-    return;
-  }
   // A segment of an import path names a file — possibly in a dependency project, which
   // neither the single-root server nor the name index resolves.
   const moduleName = declaration ? importModuleName(view, doc, offset) : null;
@@ -1029,28 +921,19 @@ async function probeNavigation(
   if (!navigable && doc) {
     const pos = offsetToPos(view.state.doc, offset);
     let fromSyntax = false;
-    if (doc.revision) {
-      // Querying the index on every hover made the underline flicker: symbols the
-      // index hasn't captured (or that fell past its result cap) got no underline
-      // even when they're perfectly navigable. Show the affordance on any word;
-      // the actual target is resolved from the index on click.
-      const word = navigationWord(view, offset);
-      navigable = !!word && word.from < word.to;
-    } else {
-      try {
-        navigable = (await requestNavigation(view, offset, "definition")).length > 0;
-      } catch (e) {
-        if (!isUnavailable(e)) throw e;
-        navigable = !!(await gotoFallback(view, doc, pos))?.length;
-        fromSyntax = true;
-      }
+    try {
+      navigable = (await requestNavigation(view, offset, "definition")).length > 0;
+    } catch (e) {
+      if (!isUnavailable(e)) throw e;
+      navigable = !!(await gotoFallback(view, doc, pos))?.length;
+      fromSyntax = true;
     }
     if (!navigable && WEB_LANGUAGES.has(doc.language) && !doc.virtual)
       navigable = !!(await lspRequest(() => commands.webGoto(doc.doc, pos)).catch(() => null))?.targets.length;
     // The index answers across dependency roots too (unresolved imports), but a module path
     // segment is a file rather than a name.
     if (!navigable && !fromSyntax) {
-      const moduleName = doc.revision ? null : importModuleName(view, doc, offset);
+      const moduleName = importModuleName(view, doc, offset);
       if (moduleName) navigable = !!(await moduleFile(doc, moduleName).catch(() => null));
       else {
         const word = navigationWord(view, offset);

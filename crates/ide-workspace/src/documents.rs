@@ -509,14 +509,32 @@ impl Documents {
         has_bom: bool,
         can_reload_encoding: bool,
     ) -> IdeResult<DocumentInfo> {
+        self.open_virtual_at(uri, uri, language, text, encoding, has_bom, can_reload_encoding)
+    }
+
+    /// Opens a read-only document keyed by `key` (a stable virtual identity) but
+    /// presented to language servers at `lsp_path` (a real file path). Used for a
+    /// Git revision's blob: the key keeps the snapshot distinct and reusable,
+    /// while the real path makes the server parse and colour it like the file
+    /// itself — the same code path as the editor / worktree pane.
+    pub fn open_virtual_at(
+        &self,
+        key_uri: &str,
+        lsp_path: &str,
+        language: LanguageId,
+        text: &str,
+        encoding: &str,
+        has_bom: bool,
+        can_reload_encoding: bool,
+    ) -> IdeResult<DocumentInfo> {
         let _operation = self.operations.lock();
-        let key = PathBuf::from(uri);
+        let key = PathBuf::from(key_uri);
         if let Some(info) = self.reopen(&key) {
             return Ok(info);
         }
         let large = text.len() as u64 > ide_vfs::LARGE_FILE_THRESHOLD;
         let state = DocState {
-            path: key.clone(),
+            path: PathBuf::from(lsp_path),
             doc: Document::new(text),
             language,
             ui_mode: None,
@@ -535,7 +553,10 @@ impl Documents {
             disk_len: 0,
             disk_conflict: false,
             closed: false,
-            uri: Some(uri.to_owned()),
+            // A revision presented at a real path is opened on the server as a
+            // normal file (uri None → LspObserver uses did_open(path)). A plain
+            // virtual document keeps its non-file URI.
+            uri: if key_uri == lsp_path { Some(key_uri.to_owned()) } else { None },
         };
         let slot: Slot = Arc::new(Mutex::new(state));
         let st = slot.lock();

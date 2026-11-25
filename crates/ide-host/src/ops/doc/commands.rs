@@ -18,26 +18,17 @@ pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> IdeResult<T> + Send
 pub async fn doc_open_virtual(host: &Host, window: &str, uri: String) -> IdeResult<DocumentInfo> {
     let project = host.project(window)?;
     let vd = crate::ops::lsp::lsp_virtual_document(host, window, uri.clone()).await?;
-    // A Git revision's blob is keyed by its virtual URI, but language servers
-    // reject a non-`file:` URI (no semantic tokens, no goto). Give it a real
-    // file URI in the source file's directory so servers treat it like the file.
-    let lsp_uri = if uri.starts_with("git-revision:") {
-        let source = crate::ops::vcs::revision_uri_path(&uri)?;
-        // Stable per revision URI so re-attaching the same pane reuses the doc.
-        let mut h = 0x811c9dc5u32;
-        for b in uri.bytes() {
-            h ^= b as u32;
-            h = h.wrapping_mul(0x01000193);
-        }
-        let mut unique = std::ffi::OsString::from(format!("openidearev-{h:08x}-"));
-        unique.push(source.file_name().unwrap_or_default());
-        ide_lsp::path_to_uri_string(&source.with_file_name(unique))
-    } else {
-        vd.uri.clone()
-    };
+    // A Git revision's blob keeps its virtual key (stable identity, HEAD text)
+    // but is presented to the language server at the real file path — exactly
+    // like IDEA's LightVirtualFile with the original path. gopls then parses and
+    // colours it as the file itself, identical to the editor/worktree pane.
+    let lsp_path =
+        if uri.starts_with("git-revision:") { crate::ops::vcs::revision_uri_path(&uri)? } else { PathBuf::from(&uri) };
+    let path_string = ide_core::ipc_path::to_ipc(&lsp_path);
     blocking(move || {
-        project.documents.open_virtual(
-            &lsp_uri,
+        project.documents.open_virtual_at(
+            &uri,
+            &path_string,
             vd.language_id,
             &vd.text,
             &vd.encoding,

@@ -3251,40 +3251,6 @@ impl LspManager {
         Ok(converter.text_edits(&path_to_snapshot, edits.unwrap_or_default()))
     }
 
-    /// Go to a definition from text that has no document of its own (a Git revision's blob).
-    /// Opens a transient file in the source directory with the given text so the server
-    /// resolves it in the real project context, then maps the answer back to real paths.
-    pub async fn goto_text(
-        &self,
-        path: &Path,
-        language: &LanguageId,
-        text: &str,
-        pos: Pos,
-        kind: GotoKind,
-    ) -> IdeResult<Vec<Location>> {
-        let (method, cap, feature) = goto_method(kind);
-        let targets = self
-            .snapshot_targets(path, language, feature, |c| c.has(cap))
-            .await?;
-        let t = &targets[0];
-        let snapshot = scope::snapshot_path_visible(path, "revisionnav")?;
-        let mut opened = scope::TransientFiles::empty(self, t);
-        opened.hold(&snapshot, language, text);
-        let params = json!({ "textDocument": { "uri": opened.files[0].1 }, "position": pos });
-        let response: Option<lsp::GotoDefinitionResponse> =
-            self.call(t, method, params, None, DEFAULT_TIMEOUT).await?;
-        let mut locs =
-            convert::goto_response(&self.conv(t.enc()), response.unwrap_or(lsp::GotoDefinitionResponse::Array(Vec::new())));
-        // A definition inside the snapshot itself is the revision's own file.
-        for loc in &mut locs {
-            if loc.path.as_ref() == snapshot.as_path() {
-                loc.path = path.to_path_buf().into();
-                loc.uri = None;
-            }
-        }
-        Ok(locs)
-    }
-
     pub async fn format(&self, doc: DocId, range: Option<Range>, options: FormatOptions) -> IdeResult<Vec<TextEdit>> {
         let (method, cap, feature) = match range {
             None => ("textDocument/formatting", "documentFormattingProvider", "formatting"),
