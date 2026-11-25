@@ -145,10 +145,10 @@ export function hasConfigurationNavigation(view: EditorView, offset: number): bo
   );
 }
 
-/** A revision's virtual doc has no server-open id; ask the backend to load its text
- * into a transient file so the server resolves it in the real project context. */
+/** Every pane asks its own doc id: revision docs are opened with a real file URI
+ * so the server answers goto exactly as it does in the editor/worktree pane. */
 function gotoCommand(doc: NonNullable<ReturnType<typeof docOf>>, pos: Pos, kind: GotoKind) {
-  return doc.revision ? () => commands.lspGotoRevision(doc.doc, pos, kind) : () => commands.lspGoto(doc.doc, pos, kind);
+  return () => commands.lspGoto(doc.doc, pos, kind);
 }
 
 export function requestNavigation(view: EditorView, offset: number, kind: GotoKind): Promise<Location[]> {

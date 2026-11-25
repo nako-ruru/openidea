@@ -16,7 +16,7 @@ vi.mock("@/platform/ipc", async (orig) => {
   return { ...actual, isTauri: () => true, commands: { ...actual.commands, lspSemanticTokens } };
 });
 
-const { semanticExtension, remapTokens } = await import("./index");
+const { semanticExtension } = await import("./index");
 const { lspDoc } = await import("../lsp");
 
 const views: EditorView[] = [];
@@ -45,21 +45,6 @@ async function editor(extensions: Extension[]) {
   await vi.advanceTimersByTimeAsync(1000);
   return view;
 }
-
-describe("reusing sibling semantic tokens in a revision pane", () => {
-  it("maps token lines by identical source lines and drops changed ones", () => {
-    const revision = EditorState.create({ doc: "same line\nchanged here\ntail" }).doc;
-    const sibling = "head\nsame line\nold middle\nchanged before\ntail";
-    // Tokens on sibling lines 1 ("same line") and 4 ("tail"); line 3 is a changed line.
-    const tokens = {
-      data: [1, 0, 4, 0, 0, 4, 0, 4, 0, 0],
-      tokenTypes: ["variable"],
-      tokenModifiers: [],
-    };
-    const mapped = remapTokens(tokens, revision, sibling);
-    expect(mapped.data).toEqual([0, 0, 4, 0, 0, 2, 0, 4, 0, 0]);
-  });
-});
 
 describe("semantic decorations vs the syntax highlighter", () => {
   it("keeps semantic roles inside supplemental backend syntax marks", async () => {
