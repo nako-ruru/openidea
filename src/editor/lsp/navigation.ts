@@ -553,27 +553,32 @@ async function gotoResolved(
   // fails or finds nothing, fall back to the project index for this name.
   if (doc.revision && declaration) {
     let targets: DeclarationTarget[] = [];
-    try {
-      targets = dedupeLocations(await requestNavigation(view, offset, kind));
-    } catch {
-      // The server can't answer for a virtual doc; index fallback below.
-    }
-    if (superseded()) return;
-    targets = narrowRevisionTargets(view, doc, offset, targets);
-    if (!targets.length && doc.worktreeDoc != null && doc.worktreeText != null) {
-      // Standard-library / external symbols (http.Transport, http.StatusTemporaryRedirect)
-      // aren't in the project index. The sibling worktree pane has a live LSP doc;
-      // locate the same word there and ask that server for the precise definition.
+    // Fast path first: the sibling worktree pane has a live, server-open doc, so
+    // asking it resolves instantly (just like a click in the right pane) and also
+    // covers standard-library symbols that aren't in the project index.
+    if (doc.worktreeDoc != null && doc.worktreeText != null) {
       const relocated = relocateToWorktree(view, offset, doc.worktreeText);
       if (relocated != null) {
         try {
           targets = dedupeLocations(await lspRequest(() => commands.lspGoto(doc.worktreeDoc!, relocated, kind)));
         } catch {
-          // fall through to index
+          // fall through
         }
       }
     }
     if (superseded()) return;
+    // Slow path: load the revision blob into a transient file and ask the server.
+    // Only when the worktree doc could not answer — a click that used to wait for
+    // this timeout first now returns in milliseconds for the common case.
+    if (!targets.length) {
+      try {
+        targets = dedupeLocations(await requestNavigation(view, offset, kind));
+      } catch {
+        // The server can't answer for a virtual doc; index fallback below.
+      }
+    }
+    if (superseded()) return;
+    targets = narrowRevisionTargets(view, doc, offset, targets);
     if (!targets.length) {
       const name = nameAt(view, offset);
       const found = name ? await projectDefinitions(doc.path, name).catch(() => []) : [];

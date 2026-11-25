@@ -312,16 +312,18 @@ const semanticPlugin = ViewPlugin.fromClass(
     async run() {
       const view = this.view;
       const doc = docOf(view);
-      // A revision snapshot has no doc id the server knows; skip the failing
-      // request (syntax highlighting still colours the pane).
-      if (!doc || doc.revision || semanticBackoff.active(doc.doc) || !view.dom.isConnected) return;
+      if (!doc || semanticBackoff.active(doc.doc) || !view.dom.isConnected) return;
       const state = view.state;
       try {
+        // The revision doc is a real backend DocId the server opened via didOpen,
+        // so it can answer semantic tokens too — colour matches the editor's pane.
         const tokens = await lspRequest(() => commands.lspSemanticTokens(doc.doc));
         if (view.state.doc !== state.doc) return this.refresh();
         this.decorate(state.doc, tokens);
       } catch (e) {
-        if (isUnavailable(e)) semanticBackoff.mark(doc.doc);
+        // A revision doc may not be known to every server; back off on any error
+        // so a failing request isn't retried on every refresh.
+        if (isUnavailable(e) || doc.revision) semanticBackoff.mark(doc.doc);
       }
     }
     destroy() {
