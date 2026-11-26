@@ -3,9 +3,8 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { commands } from "@/platform/ipc";
 
-const { lspGoto, lspGotoRevision, fsReadText } = vi.hoisted(() => ({
+const { lspGoto, fsReadText } = vi.hoisted(() => ({
   lspGoto: vi.fn<typeof commands.lspGoto>(),
-  lspGotoRevision: vi.fn<typeof commands.lspGotoRevision>(),
   fsReadText: vi.fn<typeof commands.fsReadText>(async () => ({
     status: "error" as const,
     error: { kind: "notFound" as const, message: "not found" },
@@ -13,7 +12,7 @@ const { lspGoto, lspGotoRevision, fsReadText } = vi.hoisted(() => ({
 }));
 vi.mock("@/platform/ipc", async (orig) => {
   const real = await orig<typeof import("@/platform/ipc")>();
-  return { ...real, isTauri: () => true, commands: { ...real.commands, lspGoto, lspGotoRevision, fsReadText } };
+  return { ...real, isTauri: () => true, commands: { ...real.commands, lspGoto, fsReadText } };
 });
 vi.mock("@tauri-apps/api/core", async (orig) => ({
   ...(await orig<object>()),
@@ -57,25 +56,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("revision navigation is isolated from the worktree document", () => {
-  it("uses the revision command on click and opens its precise target", async () => {
-    view = editor(true);
-    lspGotoRevision.mockResolvedValue({ status: "ok", data: [target] });
-    const caret = view.state.doc.toString().indexOf("StatusTemporaryRedirect") + 3;
-    view.dispatch({ selection: { anchor: caret } });
-    await gotoTargets(view, "definition");
-    expect(lspGotoRevision).toHaveBeenCalledWith(2, expect.objectContaining({ line: 2 }), "definition");
-    expect(lspGoto).not.toHaveBeenCalled();
-    expect(openFile).toHaveBeenCalledWith(target.path, { selection: { line: 20, col: 1 }, focus: true });
-  });
-
-  it("keeps the worktree pane on the ordinary lspGoto path", async () => {
-    view = editor(false);
+describe("both panes use the same frontend navigation command", () => {
+  it.each([false, true])("asks lspGoto for the pane's own doc id (revision: %s)", async (revision) => {
+    view = editor(revision);
     lspGoto.mockResolvedValue({ status: "ok", data: [target] });
     const caret = view.state.doc.toString().indexOf("StatusTemporaryRedirect") + 3;
     view.dispatch({ selection: { anchor: caret } });
     await gotoTargets(view, "definition");
     expect(lspGoto).toHaveBeenCalledWith(2, expect.objectContaining({ line: 2 }), "definition");
-    expect(lspGotoRevision).not.toHaveBeenCalled();
+    expect(openFile).toHaveBeenCalledWith(target.path, { selection: { line: 20, col: 1 }, focus: true });
   });
 });

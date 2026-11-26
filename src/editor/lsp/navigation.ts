@@ -493,33 +493,6 @@ async function gotoResolved(
   let locs: DeclarationTarget[] = [];
   let fromSyntax = false;
   const declaration = kind === "definition" || kind === "declaration";
-  if (doc.revision && declaration) {
-    // The expensive transient snapshot is only created on click, never on hover.
-    let targets: DeclarationTarget[] = [];
-    try {
-      targets = dedupeLocations(await requestNavigation(view, offset, kind));
-    } catch {
-      // Fall back to the syntax tree / project index below.
-    }
-    if (superseded()) return;
-    if (!targets.length) targets = (await gotoFallback(view, doc, pos)) ?? [];
-    if (targets.length === 1) {
-      await navigateTo(targets[0]!);
-      return;
-    }
-    if (targets.length > 1) {
-      openPopup({
-        kind: "list",
-        anchor: caretAnchor(view, offset),
-        title: chooserTitle(kind, nameAt(view, offset), targets.length),
-        items: await locationItems(targets),
-        pin: pinToFind(nameAt(view, offset) ?? "", targets),
-      });
-      return;
-    }
-    if (!superseded()) showHint(view, NOT_FOUND[kind]);
-    return;
-  }
   // A segment of an import path names a file — possibly in a dependency project, which
   // neither the single-root server nor the name index resolves.
   const moduleName = declaration ? importModuleName(view, doc, offset) : null;

@@ -145,12 +145,10 @@ export function hasConfigurationNavigation(view: EditorView, offset: number): bo
   );
 }
 
-/** A revision's blob is analysed in a transient snapshot; ordinary panes ask
- * their live document directly. */
+/** Both panes call the same command. The backend knows whether the document is
+ * a revision snapshot and supplies its text without touching the worktree doc. */
 function gotoCommand(doc: NonNullable<ReturnType<typeof docOf>>, pos: Pos, kind: GotoKind) {
-  return doc.revision
-    ? () => commands.lspGotoRevision(doc.doc, pos, kind)
-    : () => commands.lspGoto(doc.doc, pos, kind);
+  return () => commands.lspGoto(doc.doc, pos, kind);
 }
 
 export function requestNavigation(view: EditorView, offset: number, kind: GotoKind): Promise<Location[]> {

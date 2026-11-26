@@ -319,6 +319,15 @@ pub async fn lsp_signature_help(host: &Host, window: &str, doc: DocId, pos: Pos)
 
 #[command(trust = trusted)]
 pub async fn lsp_goto(host: &Host, window: &str, doc: DocId, pos: Pos, kind: GotoKind) -> IdeResult<Vec<Location>> {
+    let project = host.project(window)?;
+    if let Ok((uri_path, _)) = project.documents.identity(doc) {
+        let uri = uri_path.to_string_lossy();
+        if uri.starts_with("git-revision:") {
+            let vd = crate::ops::vcs::revision_virtual_document(host, window, &uri, None).await?;
+            let path = crate::ops::vcs::revision_uri_path(&uri)?;
+            return project.lsp.goto_text(&path, &vd.language_id, &vd.text, pos, kind).await;
+        }
+    }
     let target = position_document(host, window, doc, pos).await?;
     // ⌘B on a declaration shows its usages, also when a plugin's index links the name elsewhere
     // (a MyBatis mapper method to its XML statement): the server's answer comes along for the
@@ -377,41 +386,6 @@ pub async fn lsp_goto(host: &Host, window: &str, doc: DocId, pos: Pos, kind: Got
         .collect();
     let in_string = !found.is_empty() && in_string_literal(host, window, doc, pos).await;
     definition_targets(result, found, in_string)
-}
-
-/// Go-to-definition from a revision pane. The revision doc keeps its virtual
-/// identity; the blob is analysed in a transient snapshot so it never collides
-/// with the worktree document at the same real path.
-#[command(trust = trusted)]
-pub async fn lsp_goto_revision(
-    host: &Host,
-    window: &str,
-    doc: DocId,
-    pos: Pos,
-    kind: GotoKind,
-) -> IdeResult<Vec<Location>> {
-    let project = host.project(window)?;
-    let (uri_path, _) = project.documents.identity(doc)?;
-    let uri = uri_path.to_string_lossy();
-    let vd = crate::ops::vcs::revision_virtual_document(host, window, &uri, None).await?;
-    let path = crate::ops::vcs::revision_uri_path(&uri)?;
-    project.lsp.goto_text(&path, &vd.language_id, &vd.text, pos, kind).await
-}
-
-/// Semantic tokens for a revision pane, returned in the revision blob's own
-/// coordinates. The worktree document is not touched.
-#[command(trust = trusted)]
-pub async fn lsp_semantic_tokens_revision(
-    host: &Host,
-    window: &str,
-    doc: DocId,
-) -> IdeResult<Option<SemanticTokens>> {
-    let project = host.project(window)?;
-    let (uri_path, _) = project.documents.identity(doc)?;
-    let uri = uri_path.to_string_lossy();
-    let vd = crate::ops::vcs::revision_virtual_document(host, window, &uri, None).await?;
-    let path = crate::ops::vcs::revision_uri_path(&uri)?;
-    project.lsp.semantic_tokens_text(&path, &vd.language_id, &vd.text).await
 }
 
 /// Whether the syntax tree puts the identifier at `pos` as a declaration's name (`int f()`'s `f`).
@@ -1719,7 +1693,16 @@ pub async fn lsp_inlay_hints(host: &Host, window: &str, doc: DocId, range: Range
 
 #[command(trust = trusted)]
 pub async fn lsp_semantic_tokens(host: &Host, window: &str, doc: DocId) -> IdeResult<Option<SemanticTokens>> {
-    let lsp = host.project(window)?.lsp.clone();
+    let project = host.project(window)?;
+    if let Ok((uri_path, _)) = project.documents.identity(doc) {
+        let uri = uri_path.to_string_lossy();
+        if uri.starts_with("git-revision:") {
+            let vd = crate::ops::vcs::revision_virtual_document(host, window, &uri, None).await?;
+            let path = crate::ops::vcs::revision_uri_path(&uri)?;
+            return project.lsp.semantic_tokens_text(&path, &vd.language_id, &vd.text).await;
+        }
+    }
+    let lsp = project.lsp.clone();
     let Some((plugins, d)) = plugin_providers(host, window, doc, ProviderKind::SemanticTokens) else {
         return lsp.semantic_tokens(doc).await;
     };
@@ -2903,7 +2886,6 @@ ide_command::domain!(
     lsp_snapshot_diagnostics,
     lsp_source_action_text,
     lsp_goto,
-    lsp_goto_revision,
     lsp_goto_implementation,
     lsp_hierarchy_members,
     lsp_hierarchy_refactor,
@@ -2928,7 +2910,6 @@ ide_command::domain!(
     lsp_resolve_completion,
     lsp_restart,
     lsp_semantic_tokens,
-    lsp_semantic_tokens_revision,
     lsp_servers,
     lsp_signature_help,
     lsp_signature_info,

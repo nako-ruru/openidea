@@ -315,12 +315,9 @@ const semanticPlugin = ViewPlugin.fromClass(
       if (!doc || semanticBackoff.active(doc.doc) || !view.dom.isConnected) return;
       const state = view.state;
       try {
-        // Revision text is analysed in a transient snapshot and the tokens come
-        // back in this pane's own coordinates; rendering is identical to every
-        // other editor. No token remapping and no shared URI with the worktree doc.
-        const tokens = await lspRequest(() =>
-          doc.revision ? commands.lspSemanticTokensRevision(doc.doc) : commands.lspSemanticTokens(doc.doc),
-        );
+        // Identical command and rendering for every pane. The backend supplies
+        // revision text through an isolated snapshot when needed.
+        const tokens = await lspRequest(() => commands.lspSemanticTokens(doc.doc));
         if (view.state.doc !== state.doc) return this.refresh();
         this.decorate(state.doc, tokens);
       } catch (e) {
