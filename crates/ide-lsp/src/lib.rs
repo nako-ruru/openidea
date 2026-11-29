@@ -1888,7 +1888,7 @@ impl LspManager {
     /// [`Self::revision_definition`] answers a jump: the revision's content is
     /// swapped onto the working document for the search, and the working copy
     /// returns once the request ends. Hits in the file itself come back in the
-    /// revision's coordinates; the caller maps them for display.
+    /// revision's coordinates; the caller points them at the revision's document.
     #[allow(clippy::too_many_arguments)]
     pub async fn revision_references(
         &self,

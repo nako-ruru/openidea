@@ -445,35 +445,17 @@ fn is_revision_document(host: &Host, window: &str, doc: DocId) -> Option<String>
     uri.starts_with("git-revision:").then(|| uri.into_owned())
 }
 
-/// The working copy's text of `path`: the open document's (unsaved edits
-/// included), else the file on disk.
-fn working_text(project: &crate::Project, path: &Path) -> Option<String> {
-    project
-        .documents
-        .text_of(path)
-        .or_else(|| std::fs::read(path).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
-}
-
-/// The line of `new` that corresponds to 0-based `line` of `old`. A line that
-/// only the old side has lands on the line that replaced it.
-fn map_line(old: &str, new: &str, line: u32) -> u32 {
-    use similar::{Algorithm, DiffTag, capture_diff_slices};
-    let old_lines: Vec<&str> = old.split_inclusive('\n').collect();
-    let new_lines: Vec<&str> = new.split_inclusive('\n').collect();
-    let target = line as usize;
-    let (mut o, mut n) = (0usize, 0usize);
-    for op in capture_diff_slices(Algorithm::Myers, &old_lines, &new_lines) {
-        let (old_len, new_len) = (op.old_range().len(), op.new_range().len());
-        if target < o + old_len {
-            let offset = target - o;
-            let mapped =
-                if op.tag() == DiffTag::Equal { n + offset } else { n + offset.min(new_len.saturating_sub(1)) };
-            return mapped.min(new_lines.len().saturating_sub(1)) as u32;
-        }
-        o += old_len;
-        n += new_len;
+/// Points a location in the revision's own file at the revision's document:
+/// the servers answered in the revision's coordinates (they analysed the
+/// swapped text), so the editor opens the read-only `git-revision:` URI with
+/// those line numbers instead of the working copy. Locations in other files
+/// stand as they are.
+fn use_revision_document(location: &mut Location, uri: &str, path: &Path) {
+    if location.path.as_ref() != path {
+        return;
     }
-    new_lines.len().saturating_sub(1) as u32
+    location.path = uri.into();
+    location.uri = Some(uri.to_string());
 }
 
 /// Navigates inside a Git revision's blob through the project's own server:
@@ -497,40 +479,25 @@ async fn revision_targets(
         return Ok(Some(Vec::new()));
     };
     let mut targets = project.lsp.revision_definition(working, &vd.text, pos).await?;
-    // A target in the same blob carries HEAD's line numbers, while the editor
-    // opens the working copy: translate them through the file's own diff.
-    if let Some(working) = working_text(&project, &path) {
-        for target in &mut targets {
-            if target.path.as_ref() != path.as_path() {
-                continue;
-            }
-            let line = map_line(&vd.text, &working, target.range.start.line);
-            let delta = i64::from(line) - i64::from(target.range.start.line);
-            target.range.start.line = line;
-            target.range.end.line = (i64::from(target.range.end.line) + delta).max(0) as u32;
-        }
+    // A target in the same blob carries the revision's line numbers: point it
+    // at the revision's own document, whose text those numbers describe,
+    // instead of translating them through the working copy.
+    for target in &mut targets {
+        use_revision_document(target, uri, &path);
     }
     Ok(Some(targets))
 }
 
-/// A revision's hits in the file itself carry the revision's line numbers,
-/// while the editor opens the working copy: translate them through the file's
-/// own diff, as [`revision_targets`] does for a jump.
-fn map_revision_references(refs: &mut References, revision: &str, working: &str, path: &Path) {
-    fn one(location: &mut Location, revision: &str, working: &str, path: &Path) {
-        if location.path.as_ref() != path {
-            return;
-        }
-        let line = map_line(revision, working, location.range.start.line);
-        let delta = i64::from(line) - i64::from(location.range.start.line);
-        location.range.start.line = line;
-        location.range.end.line = (i64::from(location.range.end.line) + delta).max(0) as u32;
-    }
+/// The file's own hits in `refs` carry the revision's line numbers (the
+/// servers analysed the swapped text): point them at the revision's document,
+/// as [`revision_targets`] does for a jump. Hits in other files stand as they
+/// are.
+fn use_revision_document_in(refs: &mut References, uri: &str, path: &Path) {
     for location in &mut refs.locations {
-        one(location, revision, working, path);
+        use_revision_document(location, uri, path);
     }
     for hit in &mut refs.classified {
-        one(&mut hit.location, revision, working, path);
+        use_revision_document(&mut hit.location, uri, path);
     }
 }
 
@@ -557,11 +524,8 @@ async fn revision_references(
         return Ok(References::default());
     };
     let revision = vd.text;
-    let working = working_text(&project, &path);
     let partial = |mut refs: References| {
-        if let Some(working) = &working {
-            map_revision_references(&mut refs, &revision, working, &path);
-        }
+        use_revision_document_in(&mut refs, uri, &path);
         let _ = on_partial.send(refs);
     };
     let mut result = project
@@ -577,9 +541,7 @@ async fn revision_references(
             Some(&partial),
         )
         .await?;
-    if let Some(working) = &working {
-        map_revision_references(&mut result, &revision, working, &path);
-    }
+    use_revision_document_in(&mut result, uri, &path);
     Ok(result)
 }
 
@@ -3429,33 +3391,16 @@ mod tests {
 
 #[cfg(test)]
 mod revision_tests {
-    #[test]
-    fn revision_lines_map_to_the_working_copy() {
-        let head = "a\nb\nc\nd\ne\n";
-        let working = "a\nb\nX\nY\nc\nD1\nD2\ne\n";
-        assert_eq!(super::map_line(head, working, 0), 0);
-        assert_eq!(super::map_line(head, working, 1), 1);
-        assert_eq!(super::map_line(head, working, 2), 4);
-        assert_eq!(super::map_line(head, working, 3), 5);
-        assert_eq!(super::map_line(head, working, 4), 7);
-    }
+    use super::*;
 
     #[test]
-    fn unchanged_files_keep_their_lines() {
-        let text = "a\nb\nc\n";
-        assert_eq!(super::map_line(text, text, 2), 2);
-    }
-
-    #[test]
-    fn revision_hits_map_onto_the_working_copy() {
-        use super::*;
-        let revision = "a\nb\nc\n";
-        let working = "a\nX\nb\nc\n";
+    fn same_file_hits_open_the_revision_document() {
+        let uri = "git-revision:7b227265706f/Main.java";
         let path = std::path::PathBuf::from("C:/repo/src/Main.java");
         let mut refs = References::default();
         refs.locations.push(Location {
             path: path.clone().into(),
-            range: Range { start: Pos::new(1, 0), end: Pos::new(1, 3) },
+            range: Range { start: Pos::new(7, 2), end: Pos::new(7, 5) },
             uri: None,
         });
         refs.locations.push(Location {
@@ -3463,11 +3408,35 @@ mod revision_tests {
             range: Range { start: Pos::new(1, 0), end: Pos::new(1, 3) },
             uri: None,
         });
-        map_revision_references(&mut refs, revision, working, &path);
-        // Line 1 ("b") moved down by the inserted line; the other file's hit stands.
-        assert_eq!(refs.locations[0].range.start.line, 2);
-        assert_eq!(refs.locations[0].range.end.line, 4);
-        assert_eq!(refs.locations[1].range.start.line, 1);
+        use_revision_document_in(&mut refs, uri, &path);
+        // The file's own hit keeps the revision's line numbers and opens the
+        // revision's document; the other file's hit stands as it is.
+        assert_eq!(refs.locations[0].path, Path::new(uri));
+        assert_eq!(refs.locations[0].uri.as_deref(), Some(uri));
+        assert_eq!(refs.locations[0].range, Range { start: Pos::new(7, 2), end: Pos::new(7, 5) });
+        assert_eq!(refs.locations[1].path, Path::new("C:/repo/src/Other.java"));
+        assert_eq!(refs.locations[1].uri, None);
+    }
+
+    #[test]
+    fn classified_hits_open_the_revision_document() {
+        let uri = "git-revision:7b227265706f/Main.java";
+        let path = std::path::PathBuf::from("C:/repo/src/Main.java");
+        let mut refs = References::default();
+        refs.classified.push(ClassifiedReference {
+            access: None,
+            location: Location {
+                path: path.clone().into(),
+                range: Range { start: Pos::new(3, 0), end: Pos::new(3, 4) },
+                uri: None,
+            },
+            kind: ReferenceKind::Field,
+            text: None,
+        });
+        use_revision_document_in(&mut refs, uri, &path);
+        assert_eq!(refs.classified[0].location.path, Path::new(uri));
+        assert_eq!(refs.classified[0].location.uri.as_deref(), Some(uri));
+        assert_eq!(refs.classified[0].location.range.start.line, 3);
     }
 }
 
