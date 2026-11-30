@@ -438,8 +438,120 @@ pub async fn lsp_edit_argument(
     host.project(window)?.lsp.edit_argument(doc, pos, name, value).await
 }
 
+/// Whether `doc` is a Git revision's blob (a `git-revision:` document).
+fn is_revision_document(host: &Host, window: &str, doc: DocId) -> Option<String> {
+    let (path, _) = host.project(window).ok()?.documents.identity(doc).ok()?;
+    let uri = path.to_string_lossy();
+    uri.starts_with("git-revision:").then(|| uri.into_owned())
+}
+
+/// Points a location in the revision's own file at the revision's document:
+/// the servers answered in the revision's coordinates (they analysed the
+/// swapped text), so the editor opens the read-only `git-revision:` URI with
+/// those line numbers instead of the working copy. Locations in other files
+/// stand as they are.
+fn use_revision_document(location: &mut Location, uri: &str, path: &Path) {
+    if location.path.as_ref() != path {
+        return;
+    }
+    location.path = uri.into();
+    location.uri = Some(uri.to_string());
+}
+
+/// Navigates inside a Git revision's blob through the project's own server:
+/// the server analyses HEAD's text in a snapshot of its own, so the workspace
+/// document and its servers stay untouched. Any language can answer the
+/// generic revision request; a server without it returns "method not found"
+/// and the request ends with no target, leaving the ordinary path to answer.
+async fn revision_targets(
+    host: &Host,
+    window: &str,
+    doc: DocId,
+    uri: &str,
+    pos: Pos,
+) -> IdeResult<Option<Vec<Location>>> {
+    let project = host.project(window)?;
+    let vd = crate::ops::vcs::revision_virtual_document(host, window, uri, None).await?;
+    let path = crate::ops::vcs::revision_blob_path(uri)?;
+    // The working copy is the document the server analyses (the diff's own right
+    // pane opens it). Without it there is nothing to swap: no jump.
+    let Some(working) = project.documents.by_path(&path) else {
+        return Ok(Some(Vec::new()));
+    };
+    let mut targets = project.lsp.revision_definition(working, &vd.text, pos).await?;
+    // A target in the same blob carries the revision's line numbers: point it
+    // at the revision's own document, whose text those numbers describe,
+    // instead of translating them through the working copy.
+    for target in &mut targets {
+        use_revision_document(target, uri, &path);
+    }
+    Ok(Some(targets))
+}
+
+/// The file's own hits in `refs` carry the revision's line numbers (the
+/// servers analysed the swapped text): point them at the revision's document,
+/// as [`revision_targets`] does for a jump. Hits in other files stand as they
+/// are.
+fn use_revision_document_in(refs: &mut References, uri: &str, path: &Path) {
+    for location in &mut refs.locations {
+        use_revision_document(location, uri, path);
+    }
+    for hit in &mut refs.classified {
+        use_revision_document(&mut hit.location, uri, path);
+    }
+}
+
+/// Find Usages inside a Git revision's blob: the blob's text is swapped onto
+/// the working document (see [`revision_targets`]), so the servers answer as if
+/// the file already read that way. The working document not being open leaves
+/// nothing to swap and no results; the ordinary path would only ask the servers
+/// with a URI they reject.
+async fn revision_references(
+    host: &Host,
+    window: &str,
+    uri: &str,
+    pos: Pos,
+    include_declaration: bool,
+    project_wide: bool,
+    libraries: bool,
+    cancel: CancellationToken,
+    on_partial: &super::Channel<References>,
+) -> IdeResult<References> {
+    let project = host.project(window)?;
+    let vd = crate::ops::vcs::revision_virtual_document(host, window, uri, None).await?;
+    let path = crate::ops::vcs::revision_blob_path(uri)?;
+    let Some(target) = project.documents.by_path(&path) else {
+        return Ok(References::default());
+    };
+    let revision = vd.text;
+    let partial = |mut refs: References| {
+        use_revision_document_in(&mut refs, uri, &path);
+        let _ = on_partial.send(refs);
+    };
+    let mut result = project
+        .lsp
+        .revision_references(
+            target,
+            &revision,
+            pos,
+            include_declaration,
+            project_wide,
+            libraries,
+            cancel,
+            Some(&partial),
+        )
+        .await?;
+    use_revision_document_in(&mut result, uri, &path);
+    Ok(result)
+}
+
 #[command(trust = trusted)]
 pub async fn lsp_goto(host: &Host, window: &str, doc: DocId, pos: Pos, kind: GotoKind) -> IdeResult<Vec<Location>> {
+    if kind == GotoKind::Definition
+        && let Some(uri) = is_revision_document(host, window, doc)
+    {
+        return Ok(revision_targets(host, window, doc, &uri, pos).await?.unwrap_or_default());
+    }
     let target = position_document(host, window, doc, pos).await?;
     // ⌘B on a declaration shows its usages, also when a plugin's index links the name elsewhere
     // (a MyBatis mapper method to its XML statement): the server's answer comes along for the
@@ -870,6 +982,26 @@ pub async fn lsp_references(
     libraries: bool,
     on_partial: super::Channel<References>,
 ) -> IdeResult<References> {
+    // The revision pane's document: its `git-revision:` URI never reaches the
+    // servers (they reject it), so the search runs through the working copy
+    // swapped to the blob's text instead — the same isolation as a jump.
+    if let Some(uri) = is_revision_document(host, window, doc) {
+        let cancel = host.begin_request(request);
+        let result = revision_references(
+            host,
+            window,
+            &uri,
+            pos,
+            include_declaration,
+            project_wide,
+            libraries,
+            cancel,
+            &on_partial,
+        )
+        .await;
+        host.end_request(request);
+        return result;
+    }
     // Java: without `libraries`, the dependencies and the JDK are not searched.
     let project = host.project(window)?;
     let lsp = project.lsp.clone();
@@ -1943,6 +2075,11 @@ pub async fn lsp_inlay_hints(host: &Host, window: &str, doc: DocId, range: Range
 
 #[command(trust = trusted)]
 pub async fn lsp_semantic_tokens(host: &Host, window: &str, doc: DocId) -> IdeResult<Option<SemanticTokens>> {
+    // A revision pane's colours would need the server's revision token request;
+    // until it exists, no tokens is the honest answer (not an error).
+    if is_revision_document(host, window, doc).is_some() {
+        return Ok(None);
+    }
     let lsp = host.project(window)?.lsp.clone();
     let Some((plugins, d)) = plugin_providers(host, window, doc, ProviderKind::SemanticTokens) else {
         return lsp.semantic_tokens(doc).await;
@@ -3255,6 +3392,57 @@ mod tests {
             assert!(plugin_completion_kind(k).is_some(), "{k:?}");
         }
         assert_eq!(plugin_completion_kind("nonsense"), None);
+    }
+}
+
+#[cfg(test)]
+mod revision_tests {
+    use super::*;
+
+    #[test]
+    fn same_file_hits_open_the_revision_document() {
+        let uri = "git-revision:7b227265706f/Main.java";
+        let path = std::path::PathBuf::from("C:/repo/src/Main.java");
+        let mut refs = References::default();
+        refs.locations.push(Location {
+            path: path.clone().into(),
+            range: Range { start: Pos::new(7, 2), end: Pos::new(7, 5) },
+            uri: None,
+        });
+        refs.locations.push(Location {
+            path: std::path::PathBuf::from("C:/repo/src/Other.java").into(),
+            range: Range { start: Pos::new(1, 0), end: Pos::new(1, 3) },
+            uri: None,
+        });
+        use_revision_document_in(&mut refs, uri, &path);
+        // The file's own hit keeps the revision's line numbers and opens the
+        // revision's document; the other file's hit stands as it is.
+        assert_eq!(refs.locations[0].path, Path::new(uri));
+        assert_eq!(refs.locations[0].uri.as_deref(), Some(uri));
+        assert_eq!(refs.locations[0].range, Range { start: Pos::new(7, 2), end: Pos::new(7, 5) });
+        assert_eq!(refs.locations[1].path, Path::new("C:/repo/src/Other.java"));
+        assert_eq!(refs.locations[1].uri, None);
+    }
+
+    #[test]
+    fn classified_hits_open_the_revision_document() {
+        let uri = "git-revision:7b227265706f/Main.java";
+        let path = std::path::PathBuf::from("C:/repo/src/Main.java");
+        let mut refs = References::default();
+        refs.classified.push(ClassifiedReference {
+            access: None,
+            location: Location {
+                path: path.clone().into(),
+                range: Range { start: Pos::new(3, 0), end: Pos::new(3, 4) },
+                uri: None,
+            },
+            kind: ReferenceKind::Field,
+            text: None,
+        });
+        use_revision_document_in(&mut refs, uri, &path);
+        assert_eq!(refs.classified[0].location.path, Path::new(uri));
+        assert_eq!(refs.classified[0].location.uri.as_deref(), Some(uri));
+        assert_eq!(refs.classified[0].location.range.start.line, 3);
     }
 }
 
