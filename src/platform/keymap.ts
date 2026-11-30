@@ -17,6 +17,7 @@ import { executeAction, executeActionFrom, getAction, isActionEnabled, isActionK
 import { evaluateWhen, getContext, type ContextKeys } from "./context";
 import { intellijMacos } from "./keymaps/intellij-macos";
 import { intellijWindows } from "./keymaps/intellij-windows";
+import { netbeansWindows } from "./keymaps/netbeans-windows";
 import { eclipseMacos } from "./keymaps/eclipse-macos";
 import { eclipseWindows } from "./keymaps/eclipse-windows";
 import { vscodeMacos } from "./keymaps/vscode-macos";
@@ -39,6 +40,7 @@ export function defaultPreset(): string {
 export const PRESETS: Record<string, Keymap> = {
   "intellij-macos": intellijMacos,
   "intellij-windows": intellijWindows,
+  "netbeans-windows": netbeansWindows,
   "vscode-macos": vscodeMacos,
   "vscode-windows": vscodeWindows,
   "eclipse-macos": eclipseMacos,
@@ -49,6 +51,7 @@ export const PRESETS: Record<string, Keymap> = {
 export const PRESET_TITLES: Record<string, string> = {
   "intellij-macos": "macOS",
   "intellij-windows": "Windows",
+  "netbeans-windows": "NetBeans",
   "vscode-macos": "VS Code (macOS)",
   "vscode-windows": "VS Code (Windows)",
   "eclipse-macos": "Eclipse (macOS)",
