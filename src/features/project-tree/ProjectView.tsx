@@ -19,18 +19,22 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import clsx from "clsx";
+import type { FileEntry } from "@/bindings";
 import { revealRange, useEditorRegistry } from "@/editor/api";
+import { closeFilePreview, openPopup } from "@/editor/lsp/popupStore";
 import { executeAction } from "@/platform/actions";
+import { formatDateTime } from "@/platform/dateFormat";
 import { tx, useTxTemplate } from "@/platform/i18n";
 import { isTauri } from "@/platform/ipc";
 import { canDragOut, dragOut, isDraggingOut } from "@/platform/dragOut";
 import { nativeDropPoint } from "@/platform/nativeDrop";
-import type { RootFolder } from "@/platform/languageSettings";
+import { validateProjectStructure, type RootFolder } from "@/platform/languageSettings";
 import { useDetectedRoots, useEffectiveRoots } from "@/platform/projectRoots";
 import { macStroke, strokeOf } from "@/platform/keymap";
 import {
   OWNS_FILE_DROP,
   getFileDecoration,
+  opensExternally,
   prepareMenuGroups,
   useFileDecoration,
   useFileDecorations,
@@ -60,6 +64,7 @@ import {
   type TreeRowState,
 } from "@/ui";
 import { badgeKind } from "@/ui/symbolKind";
+import { isConfiguredLibraryDirectory, prepareLibraryTargets } from "./addLibrary";
 import { contextMenuItems, menuGroupContext, newMenuItems } from "./contextMenu";
 import { openNewPopup } from "./newPopupModel";
 import { presentationIcon, useJvmPresentation } from "@/ui/filePresentation";
@@ -69,7 +74,7 @@ import {
   useProjectPresentation,
   type BuildPresentation,
 } from "@/platform/projectPresentation";
-import { relativePath } from "@/platform/project";
+import { relativePath, useProject } from "@/platform/project";
 import { folderKind } from "./folderKind";
 import { PROJECT_TYPES } from "@/ui/projectType";
 import { useHomeDir } from "./home";
@@ -88,6 +93,7 @@ import {
   commitEditing,
   dropPaths,
   importExternal,
+  leadNode,
   openFile,
   refreshOsClipboard,
   targetFolder,
@@ -136,6 +142,24 @@ export function showNewPopup(): boolean {
   return true;
 }
 
+/** Space in the Project tree: read one selected file without opening an editor tab. */
+export function showQuickPreview(path?: string): boolean {
+  const state = useProjectTree.getState();
+  const model = selectModel(state);
+  const key = path ? model.keyOfPath.get(path) : state.lead;
+  const node = key ? model.byKey.get(key) : path ? null : leadNode();
+  if (!node || node.dir || node.placeholder || node.member || (!path && state.selected.size !== 1)) return false;
+  const row = [...document.querySelectorAll<HTMLElement>("[data-project-view] [data-project-key]")].find(
+    (el) => el.dataset.projectKey === node.key,
+  );
+  const rect = (
+    row ?? document.querySelector<HTMLElement>('[data-project-view] [role="tree"]')
+  )?.getBoundingClientRect();
+  if (!rect) return false;
+  openPopup({ kind: "filePreview", path: node.path, anchor: { x: rect.right + 4, y: rect.top } });
+  return true;
+}
+
 const getKey = (n: ProjectNode) => n.key;
 const getLabel = (n: ProjectNode) =>
   n.placeholder || n.member ? n.label : (getFileDecoration(n.path)?.label ?? n.label);
@@ -148,6 +172,7 @@ function iconFor(
   detected: readonly RootFolder[],
   expanded: boolean,
   holdsOpen: boolean,
+  libraryDir: boolean,
 ): string {
   if (node.placeholder) return node.placeholder === "dir" ? "folder" : "file";
   if (node.icon) return node.icon;
@@ -159,6 +184,7 @@ function iconFor(
     const key = rel !== null && build.modules.has(rel) ? rel : node.path;
     const module = root ? moduleFolderIcon(key, node.root, build.modules) : null;
     if (module) return module;
+    if (libraryDir) return "folder-library";
     return node.root ? "module" : (themedFolderIconName(node.label, expanded, holdsOpen, node.path) ?? "folder");
   }
   return fileIconName(node.label, node.path);
@@ -265,6 +291,27 @@ function InlineEditor({ editing, initial, onDone }: { editing: Editing; initial:
 // ---------------------------------------------------------------------------
 // Rows
 
+const FILE_SIZE_UNITS = ["B", "KB", "MB", "GB", "TB"];
+
+function formatFileSize(bytes: number): string {
+  let value = bytes;
+  let unit = 0;
+  // Promote values that round to 1024 so the next unit starts cleanly.
+  while (unit < FILE_SIZE_UNITS.length - 1 && Number(value.toFixed(1)) >= 1024) {
+    value /= 1024;
+    unit++;
+  }
+  return `${unit === 0 ? value : Number(value.toFixed(1))} ${FILE_SIZE_UNITS[unit]}`;
+}
+
+/** IDEA's File Details: modification date and time, then size; zero means the backend has no modification time. */
+export function formatFileDetails(entry: Pick<FileEntry, "size" | "mtimeMs"> | null): string | null {
+  if (!entry) return null;
+  const size = formatFileSize(entry.size);
+  const modified = entry.mtimeMs ? formatDateTime(new Date(entry.mtimeMs)) : null;
+  return modified ? `${modified}, ${size}` : size;
+}
+
 interface RowProps {
   node: ProjectNode;
   matches: number[] | null;
@@ -309,12 +356,17 @@ const Row = memo(function Row({
   const file = useJvmPresentation(node.dir || node.placeholder ? "" : node.path, node.entry?.mtimeMs);
   const expanded = useProjectTree((s) => node.dir && s.expanded.has(node.key));
   const holdsOpen = useProjectTree((s) => node.dir && holdsOpenFile(node.path, s.openFiles));
+  const libraryDir = useProject((s) =>
+    node.dir && !node.placeholder && !node.root && !node.icon && root
+      ? isConfiguredLibraryDirectory(node.path, root, validateProjectStructure(s.settings?.projectStructure).libraries)
+      : false,
+  );
   const icon =
     deco.icon ??
     (projectType
       ? PROJECT_TYPES[projectType].icon
       : node.dir || node.placeholder || node.icon
-        ? iconFor(node, roots, root, build, detected, expanded, holdsOpen)
+        ? iconFor(node, roots, root, build, detected, expanded, holdsOpen, libraryDir)
         : presentationIcon(node.path, file, roots, root, build.spring));
   const moduleFolder =
     node.dir && !node.placeholder && !!root && isModuleFolder(relativePath(root, node.path), node.root, build.modules);
@@ -500,6 +552,7 @@ export function ProjectView() {
   const fileColors = useFileColors("projectView");
   const expanded = useProjectTree((s) => s.expanded);
   const selected = useProjectTree((s) => s.selected);
+  const lead = useProjectTree((s) => s.lead);
   const editing = useProjectTree((s) => s.editing);
   const clipboard = useProjectTree((s) => s.clipboard);
   const dropTarget = useProjectTree((s) => s.dropTarget);
@@ -526,6 +579,9 @@ export function ProjectView() {
 
   // Open Files / All Changed Files: show new files' folders expanded.
   useEffect(() => autoExpand(model), [model]);
+
+  // Quick Preview belongs to this selection and project only; also releases it when the view unmounts.
+  useEffect(() => () => closeFilePreview(), [root, selected, lead]);
 
   // Load folders that are expanded (restored state, reveal, chains) but not read yet.
   useEffect(() => {
@@ -649,10 +705,10 @@ export function ProjectView() {
     const nodes = [...sel].map((k) => m.byKey.get(k)).filter((n): n is ProjectNode => !!n && !n.placeholder);
     const target = nodes.length ? nodes : [node];
     if (target.every((n) => n.group) || target.some((n) => n.member)) return;
-    // Contributed groups may read the file first (bounded wait).
+    // Contributed groups and collapsed library folders may read the filesystem first (bounded wait).
     const at = { x: e.clientX, y: e.clientY };
-    void prepareMenuGroups("projectView", menuGroupContext(target)).then(() =>
-      showContextMenu(at, contextMenuItems(target, at)),
+    void Promise.all([prepareMenuGroups("projectView", menuGroupContext(target)), prepareLibraryTargets(target)]).then(
+      () => showContextMenu(at, contextMenuItems(target, at)),
     );
   }, []);
 
@@ -671,6 +727,7 @@ export function ProjectView() {
       if (o.singleClickExpand) toggleExpanded(node);
       return;
     }
+    if (opensExternally(node.path)) return;
     if (!o.singleClickOpen && !previewTabEnabled()) return;
     const opts = { preview: o.singleClickOpen ? undefined : true, focus: false };
     if (node.member) void revealRange(node.path, { start: node.member.selection_range.start }, opts);
@@ -882,11 +939,12 @@ export function ProjectView() {
     return () => window.removeEventListener("focus", refresh);
   }, []);
 
-  // The keymap owns the action keys (Delete, Shift+F6, F6, F4, copy/paste, New …):
-  // the global dispatcher runs them from the presets in the capture phase, so a
-  // cleared binding stays cleared and a rebound one follows the user (issue #2801).
-  // Only the strokes no preset binds stay local: ⌘Z undoing the last file
-  // refactoring (`project.undoMove` is unbound) and ⌃Enter's New popup on macOS.
+  // The keymap owns the action keys (Delete, Shift+F6, F6, F4, Space Quick Preview,
+  // copy/paste, New …): the global dispatcher runs them from the presets in the
+  // capture phase, so a cleared binding stays cleared and a rebound one follows
+  // the user (issue #2801). Only the strokes no preset binds stay local: ⌘Z
+  // undoing the last file refactoring (`project.undoMove` is unbound) and ⌃Enter's
+  // New popup on macOS.
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).tagName === "INPUT") return;
     const stroke = strokeOf(e.nativeEvent);
@@ -925,7 +983,11 @@ export function ProjectView() {
           editing={editing}
           cut={cutPaths.has(node.path)}
           dropTarget={dropTarget === node.key}
-          detail={node.detail ?? (rootPath(node) && options.showRootPaths ? rootPath(node) : null)}
+          detail={
+            node.detail ??
+            (rootPath(node) && options.showRootPaths ? rootPath(node) : null) ??
+            (options.showFileDetails && !node.dir ? formatFileDetails(node.entry) : null)
+          }
           hint={rootPath(node)}
           onEditDone={focusTree}
           onClick={onRowClick}
@@ -938,6 +1000,7 @@ export function ProjectView() {
       cutPaths,
       dropTarget,
       options.showRootPaths,
+      options.showFileDetails,
       rootPath,
       focusTree,
       onRowClick,
@@ -955,6 +1018,14 @@ export function ProjectView() {
       data-project-view=""
       {...OWNS_FILE_DROP}
       onKeyDown={onKeyDown}
+      onBlur={(e) => {
+        const next = e.relatedTarget;
+        if (
+          (e.target as HTMLElement).getAttribute("role") === "tree" &&
+          !(next instanceof Element && next.closest('[role="dialog"]'))
+        )
+          closeFilePreview();
+      }}
       // The native Edit menu may take ⌘C/⌘X/⌘V before the keymap sees them; it then sends DOM clipboard events.
       onCopy={(e) => onClipboard(e, "project.copy")}
       onCut={(e) => onClipboard(e, "project.cut")}
@@ -972,6 +1043,7 @@ export function ProjectView() {
       )}
       <Tree<ProjectNode>
         horizontalScroll={options.horizontalScroll}
+        overlayHorizontalScrollbar
         speedSearchAbove
         aria-label="Project"
         focusContext="projectViewFocus"
