@@ -477,18 +477,18 @@ fn map_line(old: &str, new: &str, line: u32) -> u32 {
 }
 
 /// Navigates inside a Git revision's blob through the project's own server:
-/// the server analyses HEAD's text in a snapshot of its own, so the workspace
-/// document and its servers stay untouched. Any language can answer the
-/// generic revision request; a server without it returns "method not found"
-/// and the request ends with no target, leaving the ordinary path to answer.
-async fn revision_targets(host: &Host, window: &str, uri: &str, pos: Pos) -> IdeResult<Option<Vec<Location>>> {
+/// the server analyses the revision's text on the working document, so the
+/// workspace document and its servers end up on the working copy again. Any
+/// language can answer the generic definition request; without a working copy
+/// there is nothing to swap and the result is empty.
+async fn revision_targets(host: &Host, window: &str, uri: &str, pos: Pos) -> IdeResult<Vec<Location>> {
     let project = host.project(window)?;
     let vd = crate::ops::vcs::revision_virtual_document(host, window, uri, None).await?;
     let path = crate::ops::vcs::revision_blob_path(uri)?;
     // The working copy is the document the server analyses (the diff's own right
     // pane opens it). Without it there is nothing to swap: no jump.
     let Some(working) = project.documents.by_path(&path) else {
-        return Ok(Some(Vec::new()));
+        return Ok(Vec::new());
     };
     let mut targets = project.lsp.revision_definition(working, &vd.text, pos).await?;
     // A target in the same blob carries HEAD's line numbers, while the editor
@@ -504,7 +504,7 @@ async fn revision_targets(host: &Host, window: &str, uri: &str, pos: Pos) -> Ide
             target.range.end.line = (i64::from(target.range.end.line) + delta).max(0) as u32;
         }
     }
-    Ok(Some(targets))
+    Ok(targets)
 }
 
 #[command(trust = trusted)]
@@ -512,7 +512,7 @@ pub async fn lsp_goto(host: &Host, window: &str, doc: DocId, pos: Pos, kind: Got
     if kind == GotoKind::Definition
         && let Some(uri) = is_revision_document(host, window, doc)
     {
-        return Ok(revision_targets(host, window, &uri, pos).await?.unwrap_or_default());
+        return revision_targets(host, window, &uri, pos).await;
     }
     let target = position_document(host, window, doc, pos).await?;
     // ⌘B on a declaration shows its usages, also when a plugin's index links the name elsewhere
