@@ -6,7 +6,7 @@ import type { Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { onEditorEvent } from "@/editor/api";
 import { isMavenPom } from "@/platform/buildFiles";
-import { commands, IpcError, onIdeEvent, type GotoKind, type Location } from "@/platform/ipc";
+import { commands, IpcError, onIdeEvent, type GotoKind, type Location, type Pos } from "@/platform/ipc";
 import { useProject } from "@/platform/project";
 import { onServerSettled } from "./availability";
 import { docOf, lspRequest } from "./lsp";
@@ -145,12 +145,18 @@ export function hasConfigurationNavigation(view: EditorView, offset: number): bo
   );
 }
 
+/** Both panes call the same command. The backend knows whether the document is
+ * a revision snapshot and supplies its text without touching the worktree doc. */
+function gotoCommand(doc: NonNullable<ReturnType<typeof docOf>>, pos: Pos, kind: GotoKind) {
+  return () => commands.lspGoto(doc.doc, pos, kind);
+}
+
 export function requestNavigation(view: EditorView, offset: number, kind: GotoKind): Promise<Location[]> {
   const doc = docOf(view)!;
   const word = navigationWord(view, offset);
   const config = isConfigurationDocument(view);
   if (!word || !(config ? kind === "definition" : SHARED_KINDS.has(kind)))
-    return lspRequest(() => commands.lspGoto(doc.doc, offsetToPos(view.state.doc, offset), kind));
+    return lspRequest(gotoCommand(doc, offsetToPos(view.state.doc, offset), kind));
   const key = requestKey(view, word.from, word.to, kind);
   const text = view.state.doc;
   const hit = results.get(key);
@@ -169,7 +175,7 @@ export function requestNavigation(view: EditorView, offset: number, kind: GotoKi
     size: 0,
     retain: true,
     pending: lspRequest(
-      () => commands.lspGoto(doc.doc, offsetToPos(text, at), kind),
+      gotoCommand(doc, offsetToPos(text, at), kind),
       () => revision === version && view.state.doc === text && docOf(view) === doc && view.dom.isConnected,
     )
       .then((locations) => {

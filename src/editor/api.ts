@@ -76,6 +76,9 @@ export interface EditorDocContext {
    * (VCS, local history, TODO scanning…). JDT class documents support breakpoints.
    */
   virtual?: boolean;
+  /** A Git revision snapshot in a diff pane: LSP requests use a transient copy
+   * of the blob so the worktree document at the same path is never disturbed. */
+  revision?: boolean;
 }
 
 export interface EditorContribution {

@@ -1,4 +1,6 @@
 import { useVcs } from "./store";
+import { gitRevisionUri } from "@/platform/virtualDocs";
+export { gitRevisionUri };
 import { editorService } from "@/workbench/contributions";
 
 export interface RevisionData {
@@ -6,13 +8,6 @@ export interface RevisionData {
   revision: string;
   path: string;
   external?: boolean;
-}
-
-/** Read-only editor URI for one file at a Git revision. */
-export function gitRevisionUri(repo: string, revision: string, path: string): string {
-  const bytes = new TextEncoder().encode(JSON.stringify({ repo, revision, path }));
-  const encoded = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `git-revision:${encoded}/${encodeURIComponent(path.split("/").at(-1)!)}`;
 }
 
 /** Opens one file at a Git revision in the read-only revision editor. */

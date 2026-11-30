@@ -469,20 +469,34 @@ impl LspManager {
     }
 }
 
-/// A separate URI in the source directory, with the language's existing extension.
-pub(crate) fn snapshot_path(path: &Path, purpose: &str) -> IdeResult<PathBuf> {
+fn snapshot_path_named(path: &Path, purpose: &str, visible: bool) -> IdeResult<PathBuf> {
     use std::sync::atomic::{AtomicU64, Ordering};
     let name = path.file_name().ok_or_else(|| IdeError::invalid("a text snapshot requires a file path"))?;
     static NEXT: AtomicU64 = AtomicU64::new(0);
     loop {
         let serial = NEXT.fetch_add(1, Ordering::Relaxed);
-        let mut unique = std::ffi::OsString::from(format!(".openidea-{purpose}-{}-{serial}-", std::process::id()));
+        let prefix = if visible {
+            format!("openidea{purpose}-{}-{serial}-", std::process::id())
+        } else {
+            format!(".openidea-{purpose}-{}-{serial}-", std::process::id())
+        };
+        let mut unique = std::ffi::OsString::from(prefix);
         unique.push(name);
         let candidate = path.with_file_name(unique);
         if !candidate.exists() {
             return Ok(candidate);
         }
     }
+}
+
+/// A separate URI in the source directory, with the language's existing extension.
+pub(crate) fn snapshot_path(path: &Path, purpose: &str) -> IdeResult<PathBuf> {
+    snapshot_path_named(path, purpose, false)
+}
+
+/// A snapshot with a normal (non-dot) name: Go ignores files starting with `.` or `_`.
+pub(crate) fn snapshot_path_visible(path: &Path, purpose: &str) -> IdeResult<PathBuf> {
+    snapshot_path_named(path, purpose, true)
 }
 
 /// Files opened by [`LspManager::open_transient`]; closed on drop.

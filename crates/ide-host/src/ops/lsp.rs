@@ -552,6 +552,16 @@ pub async fn lsp_goto(host: &Host, window: &str, doc: DocId, pos: Pos, kind: Got
     {
         return Ok(revision_targets(host, window, doc, &uri, pos).await?.unwrap_or_default());
     }
+    let project = host.project(window)?;
+    if let Ok((uri_path, _)) = project.documents.identity(doc) {
+        let uri = uri_path.to_string_lossy();
+        if uri.starts_with("git-revision:") {
+            let vd = crate::ops::vcs::revision_virtual_document(host, window, &uri, None).await?;
+            let path = crate::ops::vcs::revision_uri_path(&uri)?;
+            return project.lsp.goto_text(&path, &vd.language_id, &vd.text, pos, kind).await;
+        }
+    }
+    }
     let target = position_document(host, window, doc, pos).await?;
     // ⌘B on a declaration shows its usages, also when a plugin's index links the name elsewhere
     // (a MyBatis mapper method to its XML statement): the server's answer comes along for the
@@ -2075,12 +2085,16 @@ pub async fn lsp_inlay_hints(host: &Host, window: &str, doc: DocId, range: Range
 
 #[command(trust = trusted)]
 pub async fn lsp_semantic_tokens(host: &Host, window: &str, doc: DocId) -> IdeResult<Option<SemanticTokens>> {
-    // A revision pane's colours would need the server's revision token request;
-    // until it exists, no tokens is the honest answer (not an error).
-    if is_revision_document(host, window, doc).is_some() {
-        return Ok(None);
+    let project = host.project(window)?;
+    if let Ok((uri_path, _)) = project.documents.identity(doc) {
+        let uri = uri_path.to_string_lossy();
+        if uri.starts_with("git-revision:") {
+            let vd = crate::ops::vcs::revision_virtual_document(host, window, &uri, None).await?;
+            let path = crate::ops::vcs::revision_uri_path(&uri)?;
+            return project.lsp.semantic_tokens_text(&path, &vd.language_id, &vd.text).await;
+        }
     }
-    let lsp = host.project(window)?.lsp.clone();
+    let lsp = project.lsp.clone();
     let Some((plugins, d)) = plugin_providers(host, window, doc, ProviderKind::SemanticTokens) else {
         return lsp.semantic_tokens(doc).await;
     };

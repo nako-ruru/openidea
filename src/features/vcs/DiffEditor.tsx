@@ -32,7 +32,13 @@ import {
   Chunk,
 } from "@codemirror/merge";
 import { useStore } from "zustand";
-import { attachDocument, diffSideExtensions, embeddedEditorExtensions, type DocumentAttachment } from "@/editor/api";
+import {
+  attachDocument,
+  diffSideExtensions,
+  embeddedEditorExtensions,
+  type DocumentAttachment,
+  type EditorDocContext,
+} from "@/editor/api";
 import { reportError, withDocument, type CaretContext } from "@/features/code-insight/ipc";
 import { findUsages } from "@/features/code-insight/usages";
 import { findChangedRanges, setFindOpen } from "@/editor/core/cm/find";
@@ -102,6 +108,7 @@ import {
   openDiff,
   readDiffSide,
   rememberDiffCaret,
+  sideDocumentUri,
   sideFile,
   sideKey,
   sideLabel,
@@ -305,23 +312,12 @@ const NO_CONTRIBUTIONS: DiffViewerContribution[] = [];
 /** A file without a language; one value, so finding none again doesn't rebuild the views. */
 const NO_LANGUAGE: Extension = [];
 
-/** The read-only revision document a `rev` side shows, so its pane navigates like an editor. */
-function revisionUri(side: DiffSide, path: string): string | null {
-  if (side.type !== "rev") return null;
-  const target = side.path ?? path;
-  const repo = repoOf(target);
-  if (!repo) return null;
-  const bytes = new TextEncoder().encode(JSON.stringify({ repo, revision: side.rev, path: target }));
-  const encoded = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `git-revision:${encoded}/${encodeURIComponent(target.split("/").at(-1)!)}`;
-}
-
-/** Joins the open document of a side: a file's for the working file / Compare Files, a revision's own for a revision. */
+/** Joins the side's open document: the working file, or a read-only document of a Git revision. */
 async function attachSide(side: DiffSide, path: string): Promise<DocumentAttachment | null> {
-  const file = sideFile(side, path) ?? revisionUri(side, path);
-  if (!file) return null;
+  const uri = sideDocumentUri(side, path);
+  if (!uri) return null;
   try {
-    return await attachDocument(file);
+    return await attachDocument(uri);
   } catch {
     return null;
   }
@@ -372,6 +368,18 @@ function isStrokeOf(e: KeyboardEvent, actionId: string): boolean {
  * rebuilt views and the editor unmounting while its tab is hidden.
  */
 const typedSides = new WeakMap<DiffData, { left?: Text; right?: Text }>();
+
+/** Scroll offsets kept across unmount: the diff tab unmounts when another tab is activated. */
+const scrollTops = new Map<string, number>();
+/** Reveals already done per input, so a remount restores scroll instead of re-centering. */
+const revealedKeys = new Set<string>();
+const scrollTopOf = (v: Views) =>
+  v.merge && !v.panes ? (v.merge.dom as HTMLElement).scrollTop : v.b.scrollDOM.scrollTop;
+function savedScrollTop(key: string): number | undefined {
+  const top = scrollTops.get(key);
+  if (scrollTops.size > 100) scrollTops.clear();
+  return top;
+}
 
 function typedSidesOf(data: DiffData): { left?: Text; right?: Text } {
   let typed = typedSides.get(data);
@@ -576,6 +584,9 @@ function TwoPaneDiff({
   const [viewsGen, setViewsGen] = useState(0);
   const version = useVcs((s) => s.version);
   const heads = useVcs((s) => s.heads);
+  // Revision panes need a document built from the repo root; roots load async.
+  // Re-attach when they arrive so the left pane isn't left without navigation.
+  const vcsRoots = useVcs((s) => s.roots.join("\n"));
   const contextKey = JSON.stringify(data.context ?? null);
   const annotationsKey = JSON.stringify(data.annotations ?? null);
   const dataRef = useRef(data);
@@ -626,7 +637,7 @@ function TwoPaneDiff({
       setAttached(null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sidesKey, gitlink, metadataLoading]);
+  }, [sidesKey, gitlink, metadataLoading, vcsRoots]);
 
   const reload = useCallback(async () => {
     if (!attached) return;
@@ -772,12 +783,8 @@ function TwoPaneDiff({
             };
           })()
         : null;
-    const scrollTop =
-      prev && !carry
-        ? prev.merge && !prev.panes
-          ? (prev.merge.dom as HTMLElement).scrollTop
-          : prev.b.scrollDOM.scrollTop
-        : null;
+    const scrollTop = prev && !carry ? scrollTopOf(prev) : !carry ? savedScrollTop(builtKey) : null;
+    if (prev) scrollTops.set(builtKey, scrollTopOf(prev));
     prev?.destroy();
     host.textContent = "";
     const listener = (side: Side, primary = true) =>
@@ -829,6 +836,18 @@ function TwoPaneDiff({
     // One side alone has no words to compare: IDEA tints its lines, without fragments.
     const highlightChanges = opts.highlight === "words" && !single;
     const inclusion = includable ? inclusionGutter(path, textA) : [];
+    // A revision's document is keyed by its virtual URI, but relative links and index
+    // fallbacks must resolve against the file the pane shows, not that URI.
+    const navContext = (att: DocumentAttachment, key: Side): EditorDocContext => {
+      const ctx = att.context();
+      const shown = key === "a" ? left : right;
+      // Keep the revision's independent document identity, but resolve links and
+      // index fallbacks against the real file. Its LSP requests use a transient
+      // snapshot of the blob, so this never collides with the worktree document.
+      return shown.type === "rev" && !isIndex(shown)
+        ? { ...ctx, path: shown.path ?? path, virtual: false, revision: true }
+        : ctx;
+    };
     const side = (
       att: DocumentAttachment | null,
       editable: boolean,
@@ -855,7 +874,7 @@ function TwoPaneDiff({
       blameSlot(),
       att?.extension ?? [],
       // The file's open document: quick docs and ⌘/Ctrl-click navigation, as in its editor.
-      att ? [diffSideExtensions(att.context()), documentTooltips] : [],
+      att ? [diffSideExtensions(navContext(att, key)), documentTooltips] : [],
       editable ? [stage && key === indexSide ? [] : editableExtensions(), embeddedEditorExtensions(path)] : [],
       diffAnnotations(
         (data.annotations ?? []).filter((n) => n.side === notes),
@@ -1006,11 +1025,19 @@ function TwoPaneDiff({
         },
       };
       if (scrollTop != null)
-        requestAnimationFrame(() => {
-          // A fitted block scrolls on the merge view; the panes scroll themselves.
-          if (!panes) (mv.dom as HTMLElement).scrollTop = scrollTop;
-          else mv.b.scrollDOM.scrollTop = scrollTop;
-        });
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            // Two frames: the tab may just have been shown, so a single frame can run
+            // before layout and the browser clamps scrollTop back to 0.
+            if (viewsRef.current !== views) return;
+            // A fitted block scrolls on the merge view; the panes scroll themselves.
+            if (!panes) (mv.dom as HTMLElement).scrollTop = scrollTop;
+            else {
+              mv.b.scrollDOM.scrollTop = scrollTop;
+              if (mv.a) mv.a.scrollDOM.scrollTop = scrollTop;
+            }
+          }),
+        );
     } else {
       const main = unifiedOnLeft ? "a" : "b";
       const view = new EditorView({
@@ -1084,7 +1111,12 @@ function TwoPaneDiff({
           view.destroy();
         },
       };
-      if (scrollTop != null) requestAnimationFrame(() => (view.scrollDOM.scrollTop = scrollTop));
+      if (scrollTop != null)
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            if (viewsRef.current === views) view.scrollDOM.scrollTop = scrollTop;
+          }),
+        );
     }
     // The labels and the find bar above side-by-side panes start the right side where its pane
     // does, wherever the divider (dragged, see UnalignedPanes) and the window put it.
@@ -1229,7 +1261,9 @@ function TwoPaneDiff({
 
   useEffect(
     () => () => {
-      viewsRef.current?.destroy();
+      const views = viewsRef.current;
+      if (views) scrollTops.set(views.key, scrollTopOf(views));
+      views?.destroy();
       viewsRef.current = null;
     },
     [],
@@ -1238,15 +1272,15 @@ function TwoPaneDiff({
   // Reveal the requested line (or the first / last difference) once per request. Without either,
   // a diff opens at its first difference, as IDEA's does; of the all-in-one diff's blocks, only the
   // one it opened at.
-  const revealed = useRef<string | null>(null);
   const reveal =
     data.reveal ?? (data.line == null && (onFirstChangeShown || (!fit && !viewState)) ? "first" : undefined);
   const revealKey =
     data.line == null && !reveal ? null : `${input.key}:${data.line}:${data.col}:${data.lineSide}:${reveal}`;
   useEffect(() => {
     let v = viewsRef.current?.b;
-    if (!v || revealKey === null || revealed.current === revealKey || !ready) return;
-    revealed.current = revealKey;
+    if (!v || revealKey === null || revealedKeys.has(revealKey) || !ready) return;
+    if (revealedKeys.size > 100) revealedKeys.clear();
+    revealedKeys.add(revealKey);
     let at: number | undefined;
     if (data.line != null) {
       let line = data.line;

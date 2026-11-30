@@ -319,6 +319,8 @@ const semanticPlugin = ViewPlugin.fromClass(
       if (!doc || semanticBackoff.active(doc.doc) || !view.dom.isConnected) return;
       const state = view.state;
       try {
+        // Identical command and rendering for every pane. The backend supplies
+        // revision text through an isolated snapshot when needed.
         const tokens = await lspRequest(() => commands.lspSemanticTokens(doc.doc));
         if (view.state.doc !== state.doc) return this.refresh();
         this.decorate(state.doc, tokens);

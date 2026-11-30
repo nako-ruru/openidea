@@ -63,6 +63,11 @@ pub fn revision_blob_path(uri: &str) -> IdeResult<PathBuf> {
     Ok(target.repo.join(&target.path))
 }
 
+/// The real path a `git-revision:` URI points at (repository + repository-relative path).
+pub(crate) fn revision_uri_path(uri: &str) -> IdeResult<PathBuf> {
+    revision_target(uri).map(|target| target.repo.join(target.path))
+}
+
 /// Immutable Git objects exposed through the editor's ordinary read-only VFS.
 /// `encoding` re-decodes the blob with it ("Reload with Encoding") instead of
 /// the project's detection.

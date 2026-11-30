@@ -493,7 +493,7 @@ async function gotoResolved(
   const doc = docOf(view);
   if (!doc) return;
   const pos = offsetToPos(view.state.doc, offset);
-  let locs: DeclarationTarget[];
+  let locs: DeclarationTarget[] = [];
   let fromSyntax = false;
   const declaration = kind === "definition" || kind === "declaration";
   // A segment of an import path names a file — possibly in a dependency project, which
@@ -569,6 +569,7 @@ async function gotoResolved(
   // A server that only sees its own root answers the import statement for a name it cannot
   // resolve; the import names the module that declares it, also in an attached project.
   if (declaration && doc.language === "python") locs = await withImportedDeclaration(view, doc, offset, locs);
+
   if (graphTargets) locs = mergeTargets(locs, await graphTargets);
   if (streamed && (await streamed.opened())) {
     await streamed.complete(locs);
@@ -929,12 +930,19 @@ async function probeNavigation(
   if (!navigable && doc) {
     const pos = offsetToPos(view.state.doc, offset);
     let fromSyntax = false;
-    try {
-      navigable = (await requestNavigation(view, offset, "definition")).length > 0;
-    } catch (e) {
-      if (!isUnavailable(e)) throw e;
-      navigable = !!(await gotoFallback(view, doc, pos))?.length;
-      fromSyntax = true;
+    if (doc.revision) {
+      // Hover must stay cheap: the precise revision request opens a transient
+      // server document and belongs to click only. Underline identifiers here.
+      const word = navigationWord(view, offset);
+      navigable = !!word && word.from < word.to;
+    } else {
+      try {
+        navigable = (await requestNavigation(view, offset, "definition")).length > 0;
+      } catch (e) {
+        if (!isUnavailable(e)) throw e;
+        navigable = !!(await gotoFallback(view, doc, pos))?.length;
+        fromSyntax = true;
+      }
     }
     if (!navigable && WEB_LANGUAGES.has(doc.language) && !doc.virtual)
       navigable = !!(await lspRequest(() => commands.webGoto(doc.doc, pos)).catch(() => null))?.targets.length;
