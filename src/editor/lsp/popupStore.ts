@@ -22,6 +22,8 @@ export interface ListPopupItem {
   target?: { container: string | null; path: string };
   /** In its own column before the label (for example, a timestamp). */
   leadingDetail?: string;
+  /** Symbol badge kind (`ui/icons` `SymbolBadge`) in the leading-detail column. */
+  leadingSymbol?: string;
   /** Second line / muted text after the label (code preview). */
   preview?: string;
   icon?: string;

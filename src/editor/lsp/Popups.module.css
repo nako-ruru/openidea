@@ -207,6 +207,11 @@
   text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
 }
+.leadingSymbol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 .detail {
   flex: 0 1 auto;
   min-width: 0;

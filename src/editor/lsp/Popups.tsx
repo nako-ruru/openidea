@@ -205,7 +205,7 @@ function ListPopup({ popup }: { popup: Extract<LspPopup, { kind: "list" }> }) {
       ...popup.items.map(
         (i) =>
           i.label.length +
-          (i.leadingDetail?.length ?? 0) +
+          Math.max(i.leadingDetail?.length ?? 0, i.leadingSymbol ? 2 : 0) +
           (i.preview?.length ?? 0) +
           (i.detail?.length ?? 0) +
           (i.target ? i.target.path.length + (i.target.container?.length ?? 0) + 3 : 0) +
@@ -244,7 +244,10 @@ function ListPopup({ popup }: { popup: Extract<LspPopup, { kind: "list" }> }) {
         ),
     };
   }, [fetchPreview, point, popup.anchor, previewLeft]);
-  const leadingDetailChars = Math.max(0, ...popup.items.map((item) => item.leadingDetail?.length ?? 0));
+  const leadingDetailChars = Math.max(
+    0,
+    ...popup.items.map((item) => Math.max(item.leadingDetail?.length ?? 0, item.leadingSymbol ? 2 : 0)),
+  );
   const popupSize = {
     ...(!copyPath && { width: hasPreview ? width + LIST_PREVIEW_WIDTH : width }),
     "--list-preview-width": `${LIST_PREVIEW_WIDTH}px`,
@@ -332,8 +335,11 @@ function ListPopup({ popup }: { popup: Extract<LspPopup, { kind: "list" }> }) {
                   data-line={item.location?.line}
                 >
                   {leadingDetailChars > 0 && (
-                    <span className={styles.leadingDetail} title={item.leadingDetail}>
-                      {item.leadingDetail}
+                    <span
+                      className={clsx(styles.leadingDetail, item.leadingSymbol && styles.leadingSymbol)}
+                      title={item.leadingDetail ?? (item.leadingSymbol ? tx("Interface") : undefined)}
+                    >
+                      {item.leadingSymbol ? <SymbolBadge kind={item.leadingSymbol} size={14} /> : item.leadingDetail}
                     </span>
                   )}
                   {popup.numbered && <span className={styles.mnemonic}>{n > 0 && n <= 9 ? n : ""}</span>}
