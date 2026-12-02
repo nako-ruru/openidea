@@ -23,6 +23,15 @@ describe("commonBranchMenu", () => {
     );
   });
 
+  it("offers Copy Branch Name for local, remote and current branches", () => {
+    const roots = ["/a", "/b"];
+    expect(labels(commonBranchMenu(common("feature"), roots, "main"))).toContain("Copy Branch Name");
+    expect(labels(commonBranchMenu(common("main", { current: true }), roots, "main"))).toContain("Copy Branch Name");
+    expect(labels(commonBranchMenu(common("origin/main", { remote: true }), roots, "main"))).toContain(
+      "Copy Branch Name",
+    );
+  });
+
   it("offers Checkout and Rebase only while the repositories share a current branch", () => {
     const roots = ["/a", "/b"];
     const rebase = (items: MenuItem[]) => labels(items).filter((l) => l.startsWith("Checkout and Rebase"));
@@ -79,7 +88,13 @@ describe("mergedBranchMenu", () => {
   it("acts in every repository that has the branch, with favorites and history", () => {
     const items = labels(mergedBranchMenu(dev, common("dev"), roots, "main", own));
     expect(items).toEqual(
-      expect.arrayContaining(["Merge 'dev' into Current", "Add to Favorites", "Show History", "Update"]),
+      expect.arrayContaining([
+        "Merge 'dev' into Current",
+        "Add to Favorites",
+        "Show History",
+        "Update",
+        "Copy Branch Name",
+      ]),
     );
     expect(items.filter((l) => l === "Delete")).toHaveLength(1);
   });
