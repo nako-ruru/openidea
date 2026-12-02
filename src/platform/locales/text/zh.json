@@ -7216,6 +7216,7 @@
   "Checkout as detached HEAD": "以分离 HEAD 方式签出",
   "Show in Git Log": "在 Git 日志中显示",
   "Copy Branch Name": "复制分支名称",
+  "Copy Tag Name": "复制标签名称",
   "Remote branches are not available for private forks": "私有派生仓库的远程分支不可用",
   "Remote branches": "远程分支",
   "Recently pushed": "最近推送过",

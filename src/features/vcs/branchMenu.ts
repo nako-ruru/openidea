@@ -82,9 +82,9 @@ function historyMenuItem(name: string, run: Run): MenuItem {
   return { label: "Show History", icon: "history", run: run(() => executeAction("vcs.showLog", { branch: name })) };
 }
 
-/** Copies the branch's own name: `origin/main` for a remote branch, `main` for a local one. */
-function copyBranchNameItem(b: Pick<Branch, "name">, run: Run): MenuItem {
-  return { label: "Copy Branch Name", icon: "copy", run: run(() => copyWithHint(b.name)) };
+/** Copies `text`, confirming with a hint: a branch's own name (`origin/main` when remote) or a tag's. */
+function copyNameItem(label: string, text: string, run: Run): MenuItem {
+  return { label, icon: "copy", run: run(() => copyWithHint(text)) };
 }
 
 function worktreeDiffItem(rev: string, label: string, run: Run, repositories?: readonly string[]): MenuItem {
@@ -133,7 +133,7 @@ export function branchMenu(
   const rebaseBase = current ?? headCommit?.slice(0, 8);
   const branches = repoBranches ?? useVcs.getState().branches;
   const favoriteItem = favoriteMenuItem(b, run, [repo], repoBranches);
-  const copyItem = copyBranchNameItem(b, run);
+  const copyItem = copyNameItem("Copy Branch Name", b.name, run);
   // A Subversion line of development: switch to it; nothing to merge, rebase, rename or push.
   if (vcsKindOf(repo) !== "git") {
     return b.current
@@ -294,6 +294,7 @@ export function tagMenu(
       run: run(() => executeAction("vcs.mergeTag", { tag, repo })),
     },
     { kind: "separator" },
+    copyNameItem("Copy Tag Name", tag, run),
     { label: "Delete", danger: true, icon: "trash", run: run(() => executeAction("vcs.deleteTag", { tag, repo })) },
     // Remote items arrive asynchronously. Keep the local actions at stable positions.
     ...(pushes.length ? [{ kind: "separator" } as const, ...pushes] : []),
@@ -338,7 +339,7 @@ export function commonBranchMenu(
     run: run(() => newBranchInRepos(roots, b)),
   };
   const rename: MenuItem = { label: "Rename…", run: run(() => renameInRepos(b.name, roots, b.upstream)) };
-  const copyItem = copyBranchNameItem(b, run);
+  const copyItem = copyNameItem("Copy Branch Name", b.name, run);
   const worktreeDiff = worktreeDiffItem(branchRef(b.name, b.remote), b.name, run, roots);
   const update: MenuItem = {
     label: "Update",

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Branch } from "@/bindings";
 import { registerAction } from "@/platform/actions";
 import type { MenuItem } from "@/ui";
-import { branchMenu } from "../branchMenu";
+import { branchMenu, tagMenu } from "../branchMenu";
 
 const branch = (name: string, opts: Partial<Branch> = {}): Branch => ({
   name,
@@ -16,13 +16,13 @@ const branch = (name: string, opts: Partial<Branch> = {}): Branch => ({
   ...opts,
 });
 
-const runCopy = (items: MenuItem[]) => {
-  const item = items.find((i) => "label" in i && i.label === "Copy Branch Name");
-  if (!item || !("run" in item) || !item.run) throw new Error("no Copy Branch Name item");
+const runItem = (items: MenuItem[], label: string) => {
+  const item = items.find((i) => "label" in i && i.label === label);
+  if (!item || !("run" in item) || !item.run) throw new Error(`no ${label} item`);
   item.run();
 };
 
-describe("branchMenu Copy Branch Name", () => {
+describe("Copy Branch/Tag Name in context menus", () => {
   const writeText = vi.fn(async (_text: string) => undefined);
   const hint = vi.fn();
   const disposers: Array<() => void> = [];
@@ -41,19 +41,40 @@ describe("branchMenu Copy Branch Name", () => {
     vi.unstubAllGlobals();
   });
 
-  it("copies a local branch's own name", async () => {
-    runCopy(branchMenu(branch("feature"), "main", undefined, { repo: "/w" }));
-    await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("feature"));
-    await vi.waitFor(() => expect(hint).toHaveBeenCalledWith({ text: "Copied feature" }));
+  describe("branchMenu Copy Branch Name", () => {
+    it("copies a local branch's own name", async () => {
+      runItem(branchMenu(branch("feature"), "main", undefined, { repo: "/w" }), "Copy Branch Name");
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("feature"));
+      await vi.waitFor(() => expect(hint).toHaveBeenCalledWith({ text: "Copied feature" }));
+    });
+
+    it("copies a remote branch's name with its remote prefix", async () => {
+      runItem(
+        branchMenu(branch("origin/dev", { remote: true }), "main", undefined, { repo: "/w" }),
+        "Copy Branch Name",
+      );
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("origin/dev"));
+    });
+
+    it("copies the current branch's name", async () => {
+      runItem(branchMenu(branch("main", { current: true }), "main", undefined, { repo: "/w" }), "Copy Branch Name");
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("main"));
+    });
   });
 
-  it("copies a remote branch's name with its remote prefix", async () => {
-    runCopy(branchMenu(branch("origin/dev", { remote: true }), "main", undefined, { repo: "/w" }));
-    await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("origin/dev"));
-  });
+  describe("tagMenu Copy Tag Name", () => {
+    it("copies the tag's name", async () => {
+      runItem(tagMenu("v1.2.3", undefined, { repo: "/w", remotes: [] }), "Copy Tag Name");
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("v1.2.3"));
+      await vi.waitFor(() => expect(hint).toHaveBeenCalledWith({ text: "Copied v1.2.3" }));
+    });
 
-  it("copies the current branch's name", async () => {
-    runCopy(branchMenu(branch("main", { current: true }), "main", undefined, { repo: "/w" }));
-    await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("main"));
+    it("is offered alongside Delete and the push entries", () => {
+      const labels = tagMenu("v1.2.3", undefined, { repo: "/w", remotes: ["origin"] })
+        .filter((i) => "label" in i && i.label)
+        .map((i) => ("label" in i ? i.label : ""));
+      expect(labels).toContain("Copy Tag Name");
+      expect(labels.indexOf("Copy Tag Name")).toBeLessThan(labels.indexOf("Delete"));
+    });
   });
 });
