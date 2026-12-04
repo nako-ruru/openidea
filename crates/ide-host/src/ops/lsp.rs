@@ -499,14 +499,23 @@ fn map_line(old: &str, new: &str, line: u32) -> u32 {
 /// there is nothing to swap and the result is empty.
 async fn revision_targets(host: &Host, window: &str, uri: &str, pos: Pos) -> IdeResult<Vec<Location>> {
     let project = host.project(window)?;
-    let vd = crate::ops::vcs::revision_virtual_document(host, window, uri, None).await?;
     let path = crate::ops::vcs::revision_blob_path(uri)?;
+    // The pane that sent this request already holds the blob's text as an open
+    // document (`is_revision_document` resolved its DocId), so reading it here
+    // is free and is exactly the text the pane shows — it moves with the pane's
+    // text, with nothing to invalidate. Reading Git again costs a process spawn
+    // per hover (a network round trip on a partial clone), so the repository is
+    // only the fallback for a revision document nothing has opened.
+    let text = match project.documents.text_of(std::path::Path::new(uri)).filter(|t| !t.is_empty()) {
+        Some(text) => text,
+        None => crate::ops::vcs::revision_virtual_document(host, window, uri, None).await?.text,
+    };
     // The working copy is the document the server analyses (the diff's own right
     // pane opens it). Without it there is nothing to swap: no jump.
     let Some(working) = project.documents.by_path(&path) else {
         return Ok(Vec::new());
     };
-    let mut targets = project.lsp.revision_definition(working, &vd.text, pos).await?;
+    let mut targets = project.lsp.revision_definition(working, &text, pos).await?;
     // A target in the same blob carries HEAD's line numbers, while the editor
     // opens the working copy: translate them through the file's own diff.
     if let Some(working) = working_text(&project, &path) {
@@ -514,7 +523,7 @@ async fn revision_targets(host: &Host, window: &str, uri: &str, pos: Pos) -> Ide
             if target.path.as_ref() != path.as_path() {
                 continue;
             }
-            let line = map_line(&vd.text, &working, target.range.start.line);
+            let line = map_line(&text, &working, target.range.start.line);
             let delta = i64::from(line) - i64::from(target.range.start.line);
             target.range.start.line = line;
             target.range.end.line = (i64::from(target.range.end.line) + delta).max(0) as u32;
