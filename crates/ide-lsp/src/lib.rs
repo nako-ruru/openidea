@@ -1880,8 +1880,20 @@ impl LspManager {
         feature: &str,
         pred: impl Fn(&ServerCaps) -> bool,
     ) -> IdeResult<(DocSnap, Vec<Target>)> {
+        self.doc_targets_impl(doc, feature, pred, true).await
+    }
+
+    async fn doc_targets_impl(
+        &self,
+        doc: DocId,
+        feature: &str,
+        pred: impl Fn(&ServerCaps) -> bool,
+        restore: bool,
+    ) -> IdeResult<(DocSnap, Vec<Target>)> {
         // A request on the working copy means the revision text must go.
-        self.restore_revision(doc);
+        if restore {
+            self.restore_revision(doc);
+        }
         let snap = self.snapshot(doc)?;
         let targets = self.doc_ready_targets(&snap, &snap.servers, pred).await;
         if targets.is_empty() {
@@ -2110,6 +2122,20 @@ impl LspManager {
     }
 
     pub async fn goto(&self, doc: DocId, pos: Pos, kind: GotoKind) -> IdeResult<Vec<Location>> {
+        self.goto_with(doc, pos, kind, true).await
+    }
+
+    /// [`Self::goto`]; `restore = false` answers with the text the servers
+    /// already hold: the caller mapped its positions into that text, so putting
+    /// the working copy back would both re-parse the file and invalidate the
+    /// mapping.
+    pub async fn goto_with(
+        &self,
+        doc: DocId,
+        pos: Pos,
+        kind: GotoKind,
+        restore: bool,
+    ) -> IdeResult<Vec<Location>> {
         if matches!(kind, GotoKind::Definition) {
             let snap = self.snapshot(doc)?;
             if let Some(result) =
@@ -2123,7 +2149,7 @@ impl LspManager {
             }
         }
         let (method, cap, feature) = goto_method(kind);
-        let (snap, targets) = self.doc_targets(doc, feature, |c| c.has(cap)).await?;
+        let (snap, targets) = self.doc_targets_impl(doc, feature, |c| c.has(cap), restore).await?;
         let result = self.goto_in(&snap, &targets, method, pos, None, None).await;
         // JDT's selection-based definition can name the functional interface method for an
         // inherited method reference. Ask the Java binding command when that is what came back,
@@ -2251,6 +2277,19 @@ impl LspManager {
         self.bump_restore_gen(&path);
         drop(docs);
         send_full_texts(notifications);
+    }
+
+    /// Whether the servers currently hold `path`'s text as a Git revision's.
+    pub fn is_swapped(&self, path: &Path) -> bool {
+        self.swapped.lock().contains_key(path)
+    }
+
+    /// While swapped: the revision's text the servers hold, and the working
+    /// copy's text waiting to go back. Every document of the file shares both.
+    pub fn swapped_texts(&self, path: &Path) -> Option<(String, String)> {
+        let restored = self.swapped.lock().get(path)?.text.as_str().to_owned();
+        let held = self.docs.lock().values().find(|d| d.path == path)?.text.as_str().to_owned();
+        Some((held, restored))
     }
 
     /// Puts the working copy back on every document of the file: they share one

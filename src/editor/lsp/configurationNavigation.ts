@@ -32,12 +32,14 @@ const results = new Map<string, Cached>();
 const editors = new WeakMap<EditorView, number>();
 let nextEditor = 0;
 
-function requestKey(view: EditorView, from: number, to: number, kind: GotoKind): string {
+function requestKey(view: EditorView, from: number, to: number, kind: GotoKind, exact: boolean): string {
   let editor = editors.get(view);
   if (editor === undefined) editors.set(view, (editor = ++nextEditor));
   const doc = docOf(view)!;
   // lspGoto chooses servers in the backend; revision also tracks server lifecycle and routing changes.
-  return `${editor}:${doc.doc}:${doc.language}:${revision}:${from}:${to}:${kind}`;
+  // Exact (click) and hover probes of one word are separate entries: a hover's
+  // mapped miss must not shadow the click's exact answer, nor the reverse.
+  return `${editor}:${doc.doc}:${doc.language}:${revision}:${from}:${to}:${kind}:${exact ? "e" : "h"}`;
 }
 let revision = 0;
 
@@ -134,7 +136,9 @@ export function hasConfigurationNavigation(view: EditorView, offset: number): bo
   const doc = docOf(view);
   const word = navigationWord(view, offset);
   if (!doc || !word) return false;
-  const entry = results.get(requestKey(view, word.from, word.to, "definition"));
+  const entry =
+    results.get(requestKey(view, word.from, word.to, "definition", false)) ??
+    results.get(requestKey(view, word.from, word.to, "definition", true));
   return (
     !!entry &&
     entry.size > 0 &&
@@ -145,56 +149,82 @@ export function hasConfigurationNavigation(view: EditorView, offset: number): bo
   );
 }
 
-export function requestNavigation(view: EditorView, offset: number, kind: GotoKind): Promise<Location[]> {
+export function requestNavigation(
+  view: EditorView,
+  offset: number,
+  kind: GotoKind,
+  exact = false,
+): Promise<Location[]> {
   const doc = docOf(view)!;
   const word = navigationWord(view, offset);
   const config = isConfigurationDocument(view);
   if (!word || !(config ? kind === "definition" : SHARED_KINDS.has(kind)))
-    return lspRequest(() => commands.lspGoto(doc.doc, offsetToPos(view.state.doc, offset), kind));
-  const key = requestKey(view, word.from, word.to, kind);
+    return lspRequest(() => commands.lspGoto(doc.doc, offsetToPos(view.state.doc, offset), kind, exact));
+  const key = requestKey(view, word.from, word.to, kind, exact);
   const text = view.state.doc;
-  const hit = results.get(key);
-  if (hit && hit.path === doc.path && hit.text === text && Date.now() - hit.at < CONFIGURATION_NAVIGATION_MAX_AGE) {
+  const fresh = (entry: Cached) =>
+    entry.path === doc.path && entry.text === text && Date.now() - entry.at < CONFIGURATION_NAVIGATION_MAX_AGE;
+  const ask = () => {
+    const version = revision;
+    // Just past a word's end some servers resolve the next token, so the shared answer is asked inside the word.
+    const at = config ? word.from : Math.min(offset, word.to - 1);
+    const entry: Cached = {
+      text,
+      path: doc.path,
+      at: Date.now(),
+      size: 0,
+      retain: true,
+      pending: lspRequest(
+        () => commands.lspGoto(doc.doc, offsetToPos(text, at), kind, exact),
+        () => revision === version && view.state.doc === text && docOf(view) === doc && view.dom.isConnected,
+      )
+        .then((locations) => {
+          if (revision !== version || view.state.doc !== text || docOf(view) !== doc || !view.dom.isConnected)
+            throw new IpcError({ kind: "cancelled", message: "cancelled" });
+          entry.size = locations.length;
+          if ((!locations.length || !entry.retain) && results.get(key) === entry) results.delete(key);
+          let size = 0;
+          for (const value of results.values()) size += value.size;
+          while (size > MAX_LOCATIONS && results.size) {
+            const oldest = results.keys().next().value!;
+            size -= results.get(oldest)!.size;
+            results.delete(oldest);
+          }
+          return locations;
+        })
+        .catch((error: unknown) => {
+          if (results.get(key) === entry) results.delete(key);
+          throw error;
+        }),
+    };
+    results.delete(key);
+    results.set(key, entry);
+    while (results.size > MAX_ENTRIES) results.delete(results.keys().next().value!);
+    return entry.pending;
+  };
+  const hit = results.get(key) ?? results.get(requestKey(view, word.from, word.to, kind, !exact));
+  if (hit && fresh(hit)) {
+    // Only our own entry moves to the back of the LRU; an answer living under
+    // the other exactness's key is returned where it is, so one answer is not
+    // stored under two keys and counted twice against the budget.
+    if (results.get(key) !== hit) {
+      if (exact) {
+        // A click rides the hover's answer only while the hover found
+        // something: a miss (a revision's difference word, mapped into the
+        // working copy as silence) falls through to the exact ask, which may
+        // flip the servers and find the target.
+        return hit.pending.then(
+          (found) => (found.length ? found : ask()),
+          () => ask(),
+        );
+      }
+      return hit.pending;
+    }
     results.delete(key);
     results.set(key, hit);
     return hit.pending;
   }
-  const version = revision;
-  // Just past a word's end some servers resolve the next token, so the shared answer is asked inside the word.
-  const at = config ? word.from : Math.min(offset, word.to - 1);
-  const entry: Cached = {
-    text,
-    path: doc.path,
-    at: Date.now(),
-    size: 0,
-    retain: true,
-    pending: lspRequest(
-      () => commands.lspGoto(doc.doc, offsetToPos(text, at), kind),
-      () => revision === version && view.state.doc === text && docOf(view) === doc && view.dom.isConnected,
-    )
-      .then((locations) => {
-        if (revision !== version || view.state.doc !== text || docOf(view) !== doc || !view.dom.isConnected)
-          throw new IpcError({ kind: "cancelled", message: "cancelled" });
-        entry.size = locations.length;
-        if ((!locations.length || !entry.retain) && results.get(key) === entry) results.delete(key);
-        let size = 0;
-        for (const value of results.values()) size += value.size;
-        while (size > MAX_LOCATIONS && results.size) {
-          const oldest = results.keys().next().value!;
-          size -= results.get(oldest)!.size;
-          results.delete(oldest);
-        }
-        return locations;
-      })
-      .catch((error: unknown) => {
-        if (results.get(key) === entry) results.delete(key);
-        throw error;
-      }),
-  };
-  results.delete(key);
-  results.set(key, entry);
-  while (results.size > MAX_ENTRIES) results.delete(results.keys().next().value!);
-  return entry.pending;
+  return ask();
 }
 
 export function installConfigurationNavigationEvents(): () => void {

@@ -470,34 +470,136 @@ fn working_text(project: &crate::Project, path: &Path) -> Option<String> {
         .or_else(|| std::fs::read(path).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
 }
 
-/// The line of `new` that corresponds to 0-based `line` of `old`. A line that
-/// only the old side has lands on the line that replaced it.
-fn map_line(old: &str, new: &str, line: u32) -> u32 {
-    use similar::{Algorithm, DiffTag, capture_diff_slices};
-    let old_lines: Vec<&str> = old.split_inclusive('\n').collect();
-    let new_lines: Vec<&str> = new.split_inclusive('\n').collect();
-    let target = line as usize;
-    let (mut o, mut n) = (0usize, 0usize);
-    for op in capture_diff_slices(Algorithm::Myers, &old_lines, &new_lines) {
-        let (old_len, new_len) = (op.old_range().len(), op.new_range().len());
-        if target < o + old_len {
-            let offset = target - o;
-            let mapped =
-                if op.tag() == DiffTag::Equal { n + offset } else { n + offset.min(new_len.saturating_sub(1)) };
-            return mapped.min(new_lines.len().saturating_sub(1)) as u32;
-        }
-        o += old_len;
-        n += new_len;
-    }
-    new_lines.len().saturating_sub(1) as u32
+/// One diff of two texts: maps a line of `from` onto `to`. Built once per
+/// request and reused for every line it maps, so answering several targets
+/// does not re-run the diff per target.
+struct LineMap {
+    to: Vec<String>,
+    ops: Vec<similar::DiffOp>,
 }
 
-/// Navigates inside a Git revision's blob through the project's own server:
-/// the server analyses the revision's text on the working document, so the
-/// workspace document and its servers end up on the working copy again. Any
-/// language can answer the generic definition request; without a working copy
-/// there is nothing to swap and the result is empty.
-async fn revision_targets(host: &Host, window: &str, uri: &str, pos: Pos) -> IdeResult<Vec<Location>> {
+impl LineMap {
+    fn new(from: &str, to: &str) -> Self {
+        let from: Vec<String> = from.split_inclusive('\n').map(str::to_owned).collect();
+        let to: Vec<String> = to.split_inclusive('\n').map(str::to_owned).collect();
+        let ops = similar::capture_diff_slices(similar::Algorithm::Myers, &from, &to);
+        Self { to, ops }
+    }
+
+    /// The line of `to` that corresponds to 0-based `line` of `from`. A line
+    /// that only `from` has lands on the line that replaced it.
+    fn map(&self, line: u32) -> u32 {
+        let target = line as usize;
+        let (mut o, mut n) = (0usize, 0usize);
+        for op in &self.ops {
+            let (old_len, new_len) = (op.old_range().len(), op.new_range().len());
+            if target < o + old_len {
+                let offset = target - o;
+                let mapped = if op.tag() == similar::DiffTag::Equal {
+                    n + offset
+                } else {
+                    n + offset.min(new_len.saturating_sub(1))
+                };
+                return mapped.min(self.to.len().saturating_sub(1)) as u32;
+            }
+            o += old_len;
+            n += new_len;
+        }
+        self.to.len().saturating_sub(1) as u32
+    }
+}
+
+fn is_ident(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// The identifier containing `pos` in `text`. `pos.col` is a UTF-16 column,
+/// the convention the frontend sends (CodeMirror offsets are UTF-16 too).
+fn word_at(text: &str, pos: Pos) -> Option<String> {
+    let line = text.split_inclusive('\n').nth(pos.line as usize)?;
+    let chars: Vec<char> = line.chars().collect();
+    let mut units = 0u32;
+    let mut caret = chars.len();
+    for (i, ch) in chars.iter().enumerate() {
+        if units >= pos.col {
+            caret = i;
+            break;
+        }
+        units += ch.len_utf16() as u32;
+    }
+    // The caret may sit on the character right after a word: the word ending
+    // there still counts, punctuation does not.
+    let mut at = caret;
+    if at >= chars.len() || !is_ident(chars[at]) {
+        if at == 0 || !is_ident(chars[at - 1]) {
+            return None;
+        }
+        at -= 1;
+    }
+    let mut start = at;
+    while start > 0 && is_ident(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = at + 1;
+    while end < chars.len() && is_ident(chars[end]) {
+        end += 1;
+    }
+    Some(chars[start..end].iter().collect())
+}
+
+/// The UTF-16 column of the whole-identifier occurrence of `word` in `line`
+/// nearest to `near`; `None` when the word is not there.
+fn identifier_col(line: &str, word: &str, near: u32) -> Option<u32> {
+    if word.is_empty() {
+        return None;
+    }
+    let mut best: Option<(u32, u32)> = None;
+    let mut from = 0;
+    while from < line.len() {
+        let Some(rel) = line[from..].find(word) else { break };
+        let s = from + rel;
+        let e = s + word.len();
+        let before = line[..s].chars().next_back();
+        let after = line.get(e..).and_then(|t| t.chars().next());
+        if before.is_none_or(|c| !is_ident(c)) && after.is_none_or(|c| !is_ident(c)) {
+            let col: u32 = line[..s].chars().map(|c| c.len_utf16() as u32).sum();
+            if best.is_none_or(|(d, _)| col.abs_diff(near) < d) {
+                best = Some((col.abs_diff(near), col));
+            }
+        }
+        // Advance one character: `s + 1` could land inside a multi-byte char.
+        from = match line[s..].chars().next() {
+            Some(c) => s + c.len_utf8(),
+            None => break,
+        };
+    }
+    best.map(|(_, col)| col)
+}
+
+/// Same-file targets carry the text the query ran against; the editor opens the
+/// working copy, so translate them through the file's own diff.
+fn map_results_to_working(targets: &mut [Location], path: &Path, held: &str, working: &str) {
+    if !targets.iter().any(|t| t.path.as_ref() == path) {
+        return;
+    }
+    let map = LineMap::new(held, working);
+    for target in targets.iter_mut() {
+        if target.path.as_ref() != path {
+            continue;
+        }
+        let line = map.map(target.range.start.line);
+        let delta = i64::from(line) - i64::from(target.range.start.line);
+        target.range.start.line = line;
+        target.range.end.line = (i64::from(target.range.end.line) + delta).max(0) as u32;
+    }
+}
+
+/// Navigates inside a Git revision's blob. Exact when the servers already hold
+/// the revision's text, or when the gesture is exact (a click, which flips them
+/// to it); a hover never flips — it maps its position into whatever text the
+/// servers hold, and stays silent where the mapping cannot stand in for a
+/// difference word the working copy lacks.
+async fn revision_targets(host: &Host, window: &str, uri: &str, pos: Pos, exact: bool) -> IdeResult<Vec<Location>> {
     let project = host.project(window)?;
     let path = crate::ops::vcs::revision_blob_path(uri)?;
     // The pane that sent this request already holds the blob's text as an open
@@ -506,38 +608,100 @@ async fn revision_targets(host: &Host, window: &str, uri: &str, pos: Pos) -> Ide
     // text, with nothing to invalidate. Reading Git again costs a process spawn
     // per hover (a network round trip on a partial clone), so the repository is
     // only the fallback for a revision document nothing has opened.
-    let text = match project.documents.text_of(std::path::Path::new(uri)).filter(|t| !t.is_empty()) {
+    let head = match project.documents.text_of(std::path::Path::new(uri)).filter(|t| !t.is_empty()) {
         Some(text) => text,
         None => crate::ops::vcs::revision_virtual_document(host, window, uri, None).await?.text,
     };
-    // The working copy is the document the server analyses (the diff's own right
-    // pane opens it). Without it there is nothing to swap: no jump.
-    let Some(working) = project.documents.by_path(&path) else {
+    // Without a working copy there is nothing to swap and nothing to map onto.
+    let Some(working_doc) = project.documents.by_path(&path) else {
         return Ok(Vec::new());
     };
-    let mut targets = project.lsp.revision_definition(working, &text, pos).await?;
-    // A target in the same blob carries HEAD's line numbers, while the editor
-    // opens the working copy: translate them through the file's own diff.
-    if let Some(working) = working_text(&project, &path) {
-        for target in &mut targets {
-            if target.path.as_ref() != path.as_path() {
-                continue;
-            }
-            let line = map_line(&text, &working, target.range.start.line);
-            let delta = i64::from(line) - i64::from(target.range.start.line);
-            target.range.start.line = line;
-            target.range.end.line = (i64::from(target.range.end.line) + delta).max(0) as u32;
+    let working = working_text(&project, &path);
+
+    // A left session is active: the servers hold the revision's text, so hover
+    // and click both answer natively (the ensure-swap is a no-op).
+    if project.lsp.is_swapped(&path) {
+        let mut targets = project.lsp.revision_definition(working_doc, &head, pos).await?;
+        if let Some(working) = working.as_deref() {
+            map_results_to_working(&mut targets, &path, &head, working);
         }
+        return Ok(targets);
     }
+
+    // The servers hold the working copy. An exact gesture flips them to the
+    // revision's text and answers natively; a hover never flips.
+    if exact {
+        let mut targets = project.lsp.revision_definition(working_doc, &head, pos).await?;
+        if let Some(working) = working.as_deref() {
+            map_results_to_working(&mut targets, &path, &head, working);
+        }
+        return Ok(targets);
+    }
+
+    // Hover: map the revision position into the working copy instead.
+    let Some(working) = working else { return Ok(Vec::new()) };
+    let Some(word) = word_at(&head, pos) else { return Ok(Vec::new()) };
+    let map = LineMap::new(&head, &working);
+    let mapped_line = map.map(pos.line);
+    let line = working.split_inclusive('\n').nth(mapped_line as usize).unwrap_or("");
+    let Some(col) = identifier_col(line, &word, pos.col) else {
+        // The word is not in the working copy's line: a difference the mapping
+        // cannot stand in for. The hover stays silent rather than flipping the
+        // servers for an unintended gesture.
+        return Ok(Vec::new());
+    };
+    // Answered against the working copy: already working-copy coordinates.
+    project
+        .lsp
+        .goto_with(working_doc, Pos { line: mapped_line, col }, GotoKind::Definition, false)
+        .await
+}
+
+/// Answers a hover while the servers hold a revision's text for `path`: the
+/// working position maps into that text instead of putting the working copy
+/// back, which would re-parse the file and end the left session. Same-file
+/// targets come back in the revision's lines and are translated for display.
+async fn mapped_working_goto(
+    project: &crate::Project,
+    doc: DocId,
+    path: &Path,
+    pos: Pos,
+) -> IdeResult<Vec<Location>> {
+    let Some((head, working)) = project.lsp.swapped_texts(path) else {
+        // The state changed under us (a restore slipped in): a hover may miss.
+        return Ok(Vec::new());
+    };
+    let Some(word) = word_at(&working, pos) else { return Ok(Vec::new()) };
+    let map = LineMap::new(&working, &head);
+    let mapped_line = map.map(pos.line);
+    let line = head.split_inclusive('\n').nth(mapped_line as usize).unwrap_or("");
+    let Some(col) = identifier_col(line, &word, pos.col) else {
+        // The word is not in the revision's line: a difference the mapping
+        // cannot stand in for. The hover stays silent rather than flipping.
+        return Ok(Vec::new());
+    };
+    let mut targets = project
+        .lsp
+        .goto_with(doc, Pos { line: mapped_line, col }, GotoKind::Definition, false)
+        .await?;
+    map_results_to_working(&mut targets, path, &head, &working);
     Ok(targets)
 }
 
 #[command(trust = trusted)]
-pub async fn lsp_goto(host: &Host, window: &str, doc: DocId, pos: Pos, kind: GotoKind) -> IdeResult<Vec<Location>> {
+pub async fn lsp_goto(
+    host: &Host,
+    window: &str,
+    doc: DocId,
+    pos: Pos,
+    kind: GotoKind,
+    exact: Option<bool>,
+) -> IdeResult<Vec<Location>> {
+    let exact = exact.unwrap_or(false);
     if kind == GotoKind::Definition
         && let Some(uri) = is_revision_document(host, window, doc)
     {
-        return revision_targets(host, window, &uri, pos).await;
+        return revision_targets(host, window, &uri, pos, exact).await;
     }
     let target = position_document(host, window, doc, pos).await?;
     // ⌘B on a declaration shows its usages, also when a plugin's index links the name elsewhere
@@ -558,7 +722,18 @@ pub async fn lsp_goto(host: &Host, window: &str, doc: DocId, pos: Pos, kind: Got
             return Ok(found.targets);
         }
     }
-    let result = host.project(window)?.lsp.goto(target, pos, kind).await;
+    let project = host.project(window)?;
+    // A hover must not flip the servers for an unintended gesture: while they
+    // hold a revision's text, map the working position into it instead of
+    // putting the working copy back (which would re-parse the file).
+    if !exact && kind == GotoKind::Definition {
+        if let Ok((path, _)) = project.documents.identity(target)
+            && project.lsp.is_swapped(&path)
+        {
+            return mapped_working_goto(&project, target, &path, pos).await;
+        }
+    }
+    let result = project.lsp.goto(target, pos, kind).await;
     if matches!(kind, GotoKind::Implementation | GotoKind::TypeDefinition) {
         let k =
             if kind == GotoKind::Implementation { ProviderKind::Implementation } else { ProviderKind::TypeDefinition };
@@ -3499,17 +3674,47 @@ mod revision_tests {
     fn revision_lines_map_to_the_working_copy() {
         let head = "a\nb\nc\nd\ne\n";
         let working = "a\nb\nX\nY\nc\nD1\nD2\ne\n";
-        assert_eq!(super::map_line(head, working, 0), 0);
-        assert_eq!(super::map_line(head, working, 1), 1);
-        assert_eq!(super::map_line(head, working, 2), 4);
-        assert_eq!(super::map_line(head, working, 3), 5);
-        assert_eq!(super::map_line(head, working, 4), 7);
+        let map = super::LineMap::new(head, working);
+        assert_eq!(map.map(0), 0);
+        assert_eq!(map.map(1), 1);
+        assert_eq!(map.map(2), 4);
+        assert_eq!(map.map(3), 5);
+        assert_eq!(map.map(4), 7);
     }
 
     #[test]
     fn unchanged_files_keep_their_lines() {
         let text = "a\nb\nc\n";
-        assert_eq!(super::map_line(text, text, 2), 2);
+        assert_eq!(super::LineMap::new(text, text).map(2), 2);
+    }
+
+    #[test]
+    fn word_at_reads_the_identifier_around_the_caret() {
+        let text = "let alpha = beta;\n";
+        assert_eq!(super::word_at(text, super::Pos::new(0, 4)), Some("alpha".into()));
+        assert_eq!(super::word_at(text, super::Pos::new(0, 6)), Some("alpha".into()));
+        // The caret right after the word still belongs to it.
+        assert_eq!(super::word_at(text, super::Pos::new(0, 9)), Some("alpha".into()));
+        // On the separator: no word.
+        assert_eq!(super::word_at(text, super::Pos::new(0, 10)), None);
+        assert_eq!(super::word_at(text, super::Pos::new(3, 0)), None);
+    }
+
+    #[test]
+    fn identifier_col_picks_the_whole_identifier_nearest_the_caret() {
+        assert_eq!(super::identifier_col("foo.bar foo", "foo", 8), Some(8));
+        assert_eq!(super::identifier_col("foo.bar foo", "foo", 0), Some(0));
+        assert_eq!(super::identifier_col("foo.bar foo", "baz", 0), None);
+        // A substring inside a longer identifier is not a whole identifier.
+        assert_eq!(super::identifier_col("xfoox", "foo", 1), None);
+    }
+
+    #[test]
+    fn line_map_lands_deleted_lines_on_their_replacement() {
+        let map = super::LineMap::new("a\nb\nc\n", "a\nc\n");
+        assert_eq!(map.map(0), 0);
+        assert_eq!(map.map(1), 1);
+        assert_eq!(map.map(2), 1);
     }
 }
 
