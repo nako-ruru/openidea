@@ -762,7 +762,7 @@ pub async fn lsp_goto(
     if kind == GotoKind::Definition
         && let Ok((path, _)) = project.documents.identity(target)
         && project.lsp.is_swapped(&path)
-        && (!exact || !held_line_shared(&project, &path, pos))
+        && (!exact || held_line_shared(&project, &path, pos))
     {
         return mapped_working_goto(&project, target, &path, pos).await;
     }
