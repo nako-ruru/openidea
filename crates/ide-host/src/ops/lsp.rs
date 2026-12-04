@@ -576,22 +576,43 @@ fn identifier_col(line: &str, word: &str, near: u32) -> Option<u32> {
     best.map(|(_, col)| col)
 }
 
-/// Same-file targets carry the text the query ran against; the editor opens the
-/// working copy, so translate them through the file's own diff.
-fn map_results_to_working(targets: &mut [Location], path: &Path, held: &str, working: &str) {
-    if !targets.iter().any(|t| t.path.as_ref() == path) {
-        return;
-    }
-    let map = LineMap::new(held, working);
+/// The editor opens the working copy of every target, while a server answers
+/// in the text it holds for that file — its revision's when a diff panel's
+/// session swapped it (this click's or another panel's). Each target checks
+/// its own file and translates its line through that file's diff; a file the
+/// servers hold on the working copy already carries working-copy lines.
+fn reconcile_targets(project: &crate::Project, targets: &mut [Location]) {
     for target in targets.iter_mut() {
-        if target.path.as_ref() != path {
+        let path: &Path = target.path.as_ref();
+        if !project.lsp.is_swapped(path) {
             continue;
         }
+        let Some((held, working)) = project.lsp.swapped_texts(path) else { continue };
+        let map = LineMap::new(&held, &working);
         let line = map.map(target.range.start.line);
         let delta = i64::from(line) - i64::from(target.range.start.line);
         target.range.start.line = line;
         target.range.end.line = (i64::from(target.range.end.line) + delta).max(0) as u32;
     }
+}
+
+/// Whether `line` of one side of the diff is byte-identical to the line the
+/// other side maps it to: a line both sides share needs no switch of the text
+/// the servers analyse to answer for it.
+fn shared_line(one: &str, other: &str, line: u32) -> bool {
+    let Some(a) = one.split_inclusive('\n').nth(line as usize) else { return false };
+    let map = LineMap::new(one, other);
+    let Some(b) = other.split_inclusive('\n').nth(map.map(line) as usize) else { return false };
+    let strip = |s: &str| s.trim_end_matches(|c| c == '\n' || c == '\r');
+    strip(a) == strip(b)
+}
+
+/// Whether the clicked line of the working copy is byte-identical to the line
+/// the servers hold for it in the revision's text — a click there needs no
+/// switch of the text they analyse to be answered.
+fn held_line_shared(project: &crate::Project, path: &Path, pos: Pos) -> bool {
+    let Some((held, working)) = project.lsp.swapped_texts(path) else { return false };
+    shared_line(&working, &held, pos.line)
 }
 
 /// Navigates inside a Git revision's blob. Exact when the servers already hold
@@ -622,24 +643,32 @@ async fn revision_targets(host: &Host, window: &str, uri: &str, pos: Pos, exact:
     // and click both answer natively (the ensure-swap is a no-op).
     if project.lsp.is_swapped(&path) {
         let mut targets = project.lsp.revision_definition(working_doc, &head, pos).await?;
-        if let Some(working) = working.as_deref() {
-            map_results_to_working(&mut targets, &path, &head, working);
-        }
+        reconcile_targets(&project, &mut targets);
         return Ok(targets);
     }
 
-    // The servers hold the working copy. An exact gesture flips them to the
-    // revision's text and answers natively; a hover never flips.
-    if exact {
+    // The servers hold the working copy. A click flips them only when the
+    // clicked line differs from the other side's — that difference is what the
+    // working copy cannot answer, and the flip re-analyses the whole file.
+    if exact && !working.as_deref().is_some_and(|w| shared_line(&head, w, pos.line)) {
         let mut targets = project.lsp.revision_definition(working_doc, &head, pos).await?;
-        if let Some(working) = working.as_deref() {
-            map_results_to_working(&mut targets, &path, &head, working);
-        }
+        reconcile_targets(&project, &mut targets);
         return Ok(targets);
     }
 
-    // Hover: map the revision position into the working copy instead.
+    // A hover, and a click on a line both sides share: answer from the working
+    // copy the servers already hold, without flipping anything.
     let Some(working) = working else { return Ok(Vec::new()) };
+    if exact {
+        // Byte-identical lines: the same column is the same place.
+        let mapped_line = LineMap::new(&head, &working).map(pos.line);
+        let mut targets = project
+            .lsp
+            .goto_with(working_doc, Pos { line: mapped_line, col: pos.col }, GotoKind::Definition, false)
+            .await?;
+        reconcile_targets(&project, &mut targets);
+        return Ok(targets);
+    }
     let Some(word) = word_at(&head, pos) else { return Ok(Vec::new()) };
     let map = LineMap::new(&head, &working);
     let mapped_line = map.map(pos.line);
@@ -651,16 +680,18 @@ async fn revision_targets(host: &Host, window: &str, uri: &str, pos: Pos, exact:
         return Ok(Vec::new());
     };
     // Answered against the working copy: already working-copy coordinates.
-    project
+    let mut targets = project
         .lsp
         .goto_with(working_doc, Pos { line: mapped_line, col }, GotoKind::Definition, false)
-        .await
+        .await?;
+    reconcile_targets(&project, &mut targets);
+    Ok(targets)
 }
 
 /// Answers a hover while the servers hold a revision's text for `path`: the
 /// working position maps into that text instead of putting the working copy
-/// back, which would re-parse the file and end the left session. Same-file
-/// targets come back in the revision's lines and are translated for display.
+/// back, which would re-parse the file and end the left session. Each target's
+/// line is translated through its own file's diff for display.
 async fn mapped_working_goto(
     project: &crate::Project,
     doc: DocId,
@@ -684,7 +715,7 @@ async fn mapped_working_goto(
         .lsp
         .goto_with(doc, Pos { line: mapped_line, col }, GotoKind::Definition, false)
         .await?;
-    map_results_to_working(&mut targets, path, &head, &working);
+    reconcile_targets(project, &mut targets);
     Ok(targets)
 }
 
@@ -723,17 +754,25 @@ pub async fn lsp_goto(
         }
     }
     let project = host.project(window)?;
-    // A hover must not flip the servers for an unintended gesture: while they
-    // hold a revision's text, map the working position into it instead of
-    // putting the working copy back (which would re-parse the file).
-    if !exact && kind == GotoKind::Definition {
-        if let Ok((path, _)) = project.documents.identity(target)
-            && project.lsp.is_swapped(&path)
-        {
-            return mapped_working_goto(&project, target, &path, pos).await;
-        }
+    // The servers hold a revision's text for this working document. A hover —
+    // and a click on a line both sides share — answer from that text instead
+    // of putting the working copy back (which would re-analyse the file);
+    // only a click on a changed line puts it back, to answer about the copy
+    // it points at.
+    if kind == GotoKind::Definition
+        && let Ok((path, _)) = project.documents.identity(target)
+        && project.lsp.is_swapped(&path)
+        && (!exact || !held_line_shared(&project, &path, pos))
+    {
+        return mapped_working_goto(&project, target, &path, pos).await;
     }
-    let result = project.lsp.goto(target, pos, kind).await;
+    let mut result = project.lsp.goto(target, pos, kind).await;
+    // An answer carries the lines of the text the servers hold per file — a
+    // target's own file may sit on its revision's side in another panel's
+    // session, so every target is reconciled with the text it came from.
+    if let Ok(targets) = &mut result {
+        reconcile_targets(&project, targets);
+    }
     if matches!(kind, GotoKind::Implementation | GotoKind::TypeDefinition) {
         let k =
             if kind == GotoKind::Implementation { ProviderKind::Implementation } else { ProviderKind::TypeDefinition };
@@ -2316,6 +2355,13 @@ pub async fn lsp_inlay_hints(host: &Host, window: &str, doc: DocId, range: Range
     Ok(crate::plugins::merge_inlay_hints(server, hints, range))
 }
 
+/// Puts the working copy back on `path`'s servers when a revision pane goes away, so the pane's session never outlives it (a file nobody else has open closes with the pane and needs no restore).
+#[command(trust = trusted)]
+pub fn lsp_restore_revision(host: &Host, window: &str, path: String) -> IdeResult<bool> {
+    let project = host.project(window)?;
+    Ok(project.lsp.restore_revision_path(std::path::Path::new(&path), false, None))
+}
+
 #[command(trust = trusted)]
 pub async fn lsp_semantic_tokens(host: &Host, window: &str, doc: DocId) -> IdeResult<Option<SemanticTokens>> {
     // A revision pane's colours would need the server's revision token request;
@@ -3716,6 +3762,20 @@ mod revision_tests {
         assert_eq!(map.map(1), 1);
         assert_eq!(map.map(2), 1);
     }
+
+    #[test]
+    fn shared_lines_need_no_switch() {
+        let head = "a\nb\nc\n";
+        assert!(super::shared_line(head, "a\nb\nc\n", 1));
+        // A line ending differs, not the line.
+        assert!(super::shared_line("a\r\nb\r\n", "a\nb\n", 0));
+        // Both sides changed the line differently.
+        assert!(!super::shared_line(head, "a\nb\nc2\n", 2));
+        // The line the other side maps it to carries different bytes.
+        assert!(!super::shared_line(head, "a\nc\n", 1));
+        // Beyond either end: not shared — the switch is the safe answer.
+        assert!(!super::shared_line(head, "a\nb\n", 9));
+    }
 }
 
 ide_command::domain!(
@@ -3777,6 +3837,7 @@ ide_command::domain!(
     lsp_resolve_command,
     lsp_resolve_completion,
     lsp_restart,
+    lsp_restore_revision,
     lsp_stop,
     lsp_semantic_tokens,
     lsp_servers,
