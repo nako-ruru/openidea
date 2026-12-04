@@ -41,7 +41,7 @@ import { executeAction, getAction } from "@/platform/actions";
 import { auxiliaryWindow } from "@/platform/auxWindow";
 import { setContext } from "@/platform/context";
 import { editorPrefs } from "@/platform/editorSettings";
-import { call, commands } from "@/platform/ipc";
+import { call, commands, isTauri } from "@/platform/ipc";
 import { reducedMotion } from "@/platform/motion";
 import { bindingsFor, normalizeBinding, registerKeyClaim, shortcutLabel, strokeOf } from "@/platform/keymap";
 import { tx } from "@/platform/i18n";
@@ -628,7 +628,7 @@ function TwoPaneDiff({
       // file nobody else has open closes with the pane, and the backend drops
       // the session's bookkeeping with the document.
       queueMicrotask(() => {
-        if (useDocMeta.getState()[path]) void commands.lspRestoreRevision(path);
+        if (isTauri() && useDocMeta.getState()[path]) void commands.lspRestoreRevision(path).catch(() => {});
       });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
