@@ -603,7 +603,7 @@ fn shared_line(one: &str, other: &str, line: u32) -> bool {
     let Some(a) = one.split_inclusive('\n').nth(line as usize) else { return false };
     let map = LineMap::new(one, other);
     let Some(b) = other.split_inclusive('\n').nth(map.map(line) as usize) else { return false };
-    let strip = |s: &str| s.trim_end_matches(|c| c == '\n' || c == '\r');
+    let strip = |s: &str| s.trim_end_matches(&['\n', '\r'][..]);
     strip(a) == strip(b)
 }
 
