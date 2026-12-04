@@ -373,9 +373,6 @@ pub struct LspManager {
     /// Files with a revision request in flight: the swap must survive the
     /// request, even when it comes from another document of the same file.
     revision_busy: Mutex<HashMap<PathBuf, usize>>,
-    /// Generation of the pending restore for each swapped file. A timer whose
-    /// generation is no longer current must not put old text back.
-    restore_gen: Mutex<HashMap<PathBuf, u64>>,
     apply_edit_hook: RwLock<Option<ApplyEditHook>>,
     applied_edits: tokio::sync::broadcast::Sender<(ide_core::ServerId, WorkspaceEdit)>,
     config_hook: RwLock<Option<ConfigHook>>,
@@ -702,7 +699,6 @@ impl LspManager {
             swapped: Mutex::new(HashMap::new()),
             served: Mutex::new(HashMap::new()),
             revision_busy: Mutex::new(HashMap::new()),
-            restore_gen: Mutex::new(HashMap::new()),
             apply_edit_hook: RwLock::new(None),
             applied_edits: tokio::sync::broadcast::channel(64).0,
             config_hook: RwLock::new(None),
@@ -1795,7 +1791,6 @@ impl LspManager {
             // version counter starts again with the next one.
             self.swapped.lock().remove(&d.path);
             self.served.lock().remove(&d.path);
-            self.restore_gen.lock().remove(&d.path);
         }
         for a in &d.servers {
             self.forget_pulled(&a.server, &d.path, a.server.running().as_ref());
@@ -2193,10 +2188,7 @@ impl LspManager {
         // another document of the same file shares the server and the swap.
         let _busy = RevisionBusy { lsp: self, path: path.clone() };
         self.swap_revision_text(doc, text);
-        let seq = self.restore_gen.lock().get(&path).copied().unwrap_or(0);
-        let result = self.goto(doc, pos, GotoKind::Definition).await;
-        self.arm_revision_restore(&path, seq);
-        result
+        self.goto(doc, pos, GotoKind::Definition).await
     }
 
     /// The version to send for a change the editor makes at `client`: the
@@ -2226,25 +2218,12 @@ impl LspManager {
         self.served.lock().get(path).map_or(server, |e| server - e.offset)
     }
 
-    /// Invalidates any pending restore for `path`; its timer carries the old
-    /// generation and will do nothing. Returns the new generation.
-    fn bump_restore_gen(&self, path: &Path) -> u64 {
-        let mut seq = self.restore_gen.lock();
-        let e = seq.entry(path.to_path_buf()).or_insert(0);
-        *e = e.wrapping_add(1);
-        *e
-    }
-
     /// Forgets a live swap when the working copy is edited: the text the
     /// servers hold is now stale, and the change that follows is sent in full.
     fn cancel_revision_swap(&self, doc: DocId) -> bool {
         let path = self.docs.lock().get(&doc).map(|d| d.path.clone());
         let Some(path) = path else { return false };
-        let removed = self.swapped.lock().remove(&path).is_some();
-        if removed {
-            self.bump_restore_gen(&path);
-        }
-        removed
+        self.swapped.lock().remove(&path).is_some()
     }
 
     /// Sends `text` as the document's content, keeping the working copy to
@@ -2274,7 +2253,6 @@ impl LspManager {
             Vec::new()
         };
         self.swapped.lock().insert(path.clone(), SwappedRevision { text: previous });
-        self.bump_restore_gen(&path);
         drop(docs);
         send_full_texts(notifications);
     }
@@ -2300,12 +2278,11 @@ impl LspManager {
         self.restore_revision_path(&path, true, Some(doc))
     }
 
-    fn restore_revision_path(&self, path: &Path, check_busy: bool, caller: Option<DocId>) -> bool {
+    pub fn restore_revision_path(&self, path: &Path, check_busy: bool, caller: Option<DocId>) -> bool {
         if check_busy && self.revision_busy.lock().contains_key(path) {
             return false;
         }
         let Some(state) = self.swapped.lock().remove(path) else { return false };
-        self.bump_restore_gen(path);
         let mut docs = self.docs.lock();
         let client = docs.values().find(|d| d.path == path).map_or(0, |d| self.editor_version(path, d.version));
         let version = self.swap_version(path, client);
@@ -2323,20 +2300,6 @@ impl LspManager {
         drop(docs);
         send_full_texts(notifications);
         true
-    }
-
-    /// Restores after a quiet spell, so a diff left open does not keep the
-    /// editor's document swapped. A newer swap, edit or restore changes the
-    /// generation and makes this timer a no-op.
-    fn arm_revision_restore(&self, path: &Path, seq: u64) {
-        let Some(me) = self.me.upgrade() else { return };
-        let path = path.to_path_buf();
-        self.runtime.spawn(async move {
-            tokio::time::sleep(Duration::from_secs(30)).await;
-            if me.restore_gen.lock().get(&path).copied() == Some(seq) {
-                me.restore_revision_path(&path, false, None);
-            }
-        });
     }
 
     /// Go to Implementation, with the implementations found first passed to `partial` while
