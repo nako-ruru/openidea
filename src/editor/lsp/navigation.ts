@@ -1122,12 +1122,6 @@ async function probeNavigation(
   return { info: null };
 }
 
-/** How long a "no target" probe result is trusted before the word is probed
- * again: an exact click may have flipped the servers' text since, and the word
- * deserves a fresh probe. Positive answers last until an edit (the document
- * identity check in `show` clears them). */
-const NEGATIVE_TTL_MS = 3000;
-
 const linkPlugin = ViewPlugin.fromClass(
   class {
     last: { x: number; y: number } | null = null;
@@ -1315,7 +1309,6 @@ const linkPlugin = ViewPlugin.fromClass(
       const config = isConfigurationDocument(view);
       if (
         hit &&
-        (hit.result || Date.now() - hit.at < NEGATIVE_TTL_MS) &&
         (!config || Date.now() - hit.at < (hit.result ? CONFIGURATION_NAVIGATION_MAX_AGE : 1000)) &&
         (!hit.result || !config || hasConfigurationNavigation(view, target.from))
       ) {
@@ -1348,24 +1341,17 @@ const linkPlugin = ViewPlugin.fromClass(
       const revision = this.revision;
       void probeNavigation(view, target.from)
         .then((result) => {
-          if (this.disposed) return;
-          const fresh = view.state.doc === docAt;
-          // Epoch/revision changes clear the cache at the next pass: an answer
-          // from before one must not land after that clear.
-          if (fresh && epochAt === navigationEpoch() && revision === configurationNavigationRevision()) {
-            // A late answer still describes this document: keep it, so the word
-            // lights on the next pass instead of being probed all over again.
-            if (this.probed.size >= 128) this.probed.delete(this.probed.keys().next().value!);
-            this.probed.set(key, { result, at: Date.now() });
-          }
           if (
-            !fresh ||
+            this.disposed ||
+            view.state.doc !== docAt ||
             this.probeVersion !== version ||
             epochAt !== navigationEpoch() ||
             revision !== configurationNavigationRevision()
           )
             return;
           clearTimeout(this.probeTimer);
+          if (this.probed.size >= 128) this.probed.delete(this.probed.keys().next().value!);
+          this.probed.set(key, { result, at: Date.now() });
           if (this.probing !== key) return;
           this.probing = null;
           if (!result) this.set(null);
