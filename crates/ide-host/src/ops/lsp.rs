@@ -646,6 +646,12 @@ async fn revision_targets(host: &Host, window: &str, uri: &str, pos: Pos, exact:
     if project.lsp.is_swapped(&path) {
         let mut targets = project.lsp.revision_definition(working_doc, &head, pos).await?;
         reconcile_targets(&project, &mut targets);
+        // A click lands the editor on the working copy, so the servers go back
+        // with it before anything else is analysed: a held revision poisons
+        // the diagnostics of every file that references this one.
+        if exact && !targets.is_empty() {
+            project.lsp.restore_revision_path(&path, false, None);
+        }
         return Ok(targets);
     }
 
@@ -655,6 +661,14 @@ async fn revision_targets(host: &Host, window: &str, uri: &str, pos: Pos, exact:
     if exact && !working.as_deref().is_some_and(|w| shared_line(&head, w, pos.line)) {
         let mut targets = project.lsp.revision_definition(working_doc, &head, pos).await?;
         reconcile_targets(&project, &mut targets);
+        // The flip exists only to answer this click. With targets in hand the
+        // editor leaves the diff for the working copy, so the servers follow
+        // it back at once — the same tab would otherwise be analysed against
+        // the revision's text it does not show. A query without targets keeps
+        // the session for the diff's own hovers.
+        if !targets.is_empty() {
+            project.lsp.restore_revision_path(&path, false, None);
+        }
         return Ok(targets);
     }
 
@@ -690,15 +704,18 @@ async fn revision_targets(host: &Host, window: &str, uri: &str, pos: Pos, exact:
     Ok(targets)
 }
 
-/// Answers a hover while the servers hold a revision's text for `path`: the
-/// working position maps into that text instead of putting the working copy
-/// back, which would re-parse the file and end the left session. Each target's
-/// line is translated through its own file's diff for display.
+/// Answers a hover — or a click on a line both sides share — while the servers
+/// hold a revision's text for `path`: the working position maps into that text
+/// instead of putting the working copy back mid-query. Each target's line is
+/// translated through its own file's diff for display. A click that found
+/// targets puts the working copy back before returning: the editor is leaving
+/// for a working-copy view, and a held revision would poison its diagnostics.
 async fn mapped_working_goto(
     project: &crate::Project,
     doc: DocId,
     path: &Path,
     pos: Pos,
+    exact: bool,
 ) -> IdeResult<Vec<Location>> {
     let Some((head, working)) = project.lsp.swapped_texts(path) else {
         // The state changed under us (a restore slipped in): a hover may miss.
@@ -718,6 +735,12 @@ async fn mapped_working_goto(
         .goto_with(doc, Pos { line: mapped_line, col }, GotoKind::Definition, false)
         .await?;
     reconcile_targets(project, &mut targets);
+    // The same rule as the revision pane: a click that found targets leaves for
+    // a working-copy view, so the servers go back with it. A hover keeps the
+    // session — it navigates nowhere.
+    if exact && !targets.is_empty() {
+        project.lsp.restore_revision_path(path, false, None);
+    }
     Ok(targets)
 }
 
@@ -766,7 +789,7 @@ pub async fn lsp_goto(
         && project.lsp.is_swapped(&path)
         && (!exact || held_line_shared(&project, &path, pos))
     {
-        return mapped_working_goto(&project, target, &path, pos).await;
+        return mapped_working_goto(&project, target, &path, pos, exact).await;
     }
     let mut result = project.lsp.goto(target, pos, kind).await;
     // An answer carries the lines of the text the servers hold per file — a
