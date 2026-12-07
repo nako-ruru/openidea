@@ -1,11 +1,12 @@
 /** IPC helpers shared by the code-insight views. */
-import { openCodeLocation } from "@/editor/api";
+import { openCodeLocation, focusedDiffPane } from "@/editor/api";
 import type { EditorView } from "@codemirror/view";
 import { activeEditor, editorsFor, whenSynced } from "@/editor/api";
 import { isVirtualUri, virtualDocument } from "@/platform/virtualDocs";
 import { executeAction } from "@/platform/actions";
 import { IpcError, call, commands, isCancelled, isTauri, unavailableText } from "@/platform/ipc";
 import type { IdeError } from "@/bindings";
+import { docOf } from "@/editor/lsp/lsp";
 import { maybeEditorService, notifications } from "@/workbench/contributions";
 
 type Result<T> = { status: "ok"; data: T } | { status: "error"; error: IdeError };
@@ -52,6 +53,19 @@ export interface CaretContext {
   view: EditorView | null;
 }
 
+function viewCaretContext(view: EditorView, doc: number, path: string): CaretContext {
+  const head = view.state.selection.main.head;
+  const line = view.state.doc.lineAt(head);
+  return {
+    doc,
+    path,
+    line: line.number - 1,
+    col: head - line.from,
+    word: wordAt(view, head),
+    view,
+  };
+}
+
 export function caretContext(): CaretContext | null {
   const cursor = maybeEditorService()?.activeCursor();
   const ed = activeEditor();
@@ -59,17 +73,12 @@ export function caretContext(): CaretContext | null {
     const view = ed && ed.ctx.doc === cursor.doc ? ed.view : null;
     return { ...cursor, word: view ? wordAt(view, cursor.offset) : null, view };
   }
-  if (!ed) return null;
-  const head = ed.view.state.selection.main.head;
-  const line = ed.view.state.doc.lineAt(head);
-  return {
-    doc: ed.ctx.doc,
-    path: ed.ctx.path,
-    line: line.number - 1,
-    col: head - line.from,
-    word: wordAt(ed.view, head),
-    view: ed.view,
-  };
+  if (ed) return viewCaretContext(ed.view, ed.ctx.doc, ed.ctx.path);
+  // A focused diff pane (e.g. the working-copy side) has a document but no active text editor tab.
+  const diff = focusedDiffPane(false);
+  const ctx = diff ? docOf(diff) : null;
+  if (diff && ctx) return viewCaretContext(diff, ctx.doc, ctx.path);
+  return null;
 }
 
 /** Language servers answer from the backend's copy: the caret's position is only valid there once the editor's edits reached it. */
@@ -82,21 +91,25 @@ function wordAt(view: EditorView, offset: number): string | null {
   return w ? view.state.sliceDoc(w.from, w.to) : null;
 }
 
+function viewCaretPoint(view: EditorView, preferVisible: boolean): { x: number; y: number } {
+  const c = view.coordsAtPos(view.state.selection.main.head);
+  if (preferVisible) {
+    const visible = view.scrollDOM.getBoundingClientRect();
+    if (c && c.left >= visible.left && c.left <= visible.right && c.bottom >= visible.top && c.top <= visible.bottom)
+      return { x: c.left, y: c.bottom };
+    return { x: visible.left + visible.width / 3, y: visible.top + visible.height / 2 };
+  }
+  if (c) return { x: c.left, y: c.bottom };
+  const r = view.dom.getBoundingClientRect();
+  return { x: r.left + 40, y: r.top + 40 };
+}
+
 /** Screen point below the caret of the active editor. */
 export function caretPoint(preferVisible = false): { x: number; y: number } {
   const ed = activeEditor();
-  if (ed) {
-    const c = ed.view.coordsAtPos(ed.view.state.selection.main.head);
-    if (preferVisible) {
-      const visible = ed.view.scrollDOM.getBoundingClientRect();
-      if (c && c.left >= visible.left && c.left <= visible.right && c.bottom >= visible.top && c.top <= visible.bottom)
-        return { x: c.left, y: c.bottom };
-      return { x: visible.left + visible.width / 3, y: visible.top + visible.height / 2 };
-    }
-    if (c) return { x: c.left, y: c.bottom };
-    const r = ed.view.dom.getBoundingClientRect();
-    return { x: r.left + 40, y: r.top + 40 };
-  }
+  if (ed) return viewCaretPoint(ed.view, preferVisible);
+  const diff = focusedDiffPane(false);
+  if (diff && docOf(diff)) return viewCaretPoint(diff, preferVisible);
   return { x: window.innerWidth / 2 - 200, y: window.innerHeight / 3 };
 }
 

@@ -15,6 +15,7 @@ import {
 import { getContext } from "@/platform/context";
 import { formatMessage, tx } from "@/platform/i18n";
 import { basename } from "@/platform/project";
+import { alsoInDiff } from "@/editor/lsp/lsp";
 import { showContextMenu } from "@/ui/Menu";
 import { clearProblems, installProblemsEvents, problemsReport, useProblems } from "./problemsStore";
 import { installProblemDecorations } from "./decorations";
@@ -142,14 +143,20 @@ export function activate(): () => void {
     }),
     registerOverlay({ id: "code-insight.usagesPopup", component: UsagesPopup }),
     registerActions([
-      { id: "find.usages", title: "Find Usages", category: "Find", when: EDITOR_WHEN, run: () => findUsages() },
-      {
-        id: "find.showUsages",
-        title: "Show Usages",
-        category: "Find",
-        when: EDITOR_WHEN,
-        run: () => showUsagesPopup(),
-      },
+      alsoInDiff(
+        { id: "find.usages", title: "Find Usages", category: "Find", when: EDITOR_WHEN, run: () => void findUsages() },
+        () => void findUsages(),
+      ),
+      alsoInDiff(
+        {
+          id: "find.showUsages",
+          title: "Show Usages",
+          category: "Find",
+          when: EDITOR_WHEN,
+          run: () => void showUsagesPopup(),
+        },
+        () => void showUsagesPopup(),
+      ),
       {
         id: "find.recentUsages",
         title: "Recent Find Usages",
