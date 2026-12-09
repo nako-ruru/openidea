@@ -7,6 +7,13 @@ import type { EditorInput } from "@/workbench/contributions";
 import { useKeymap } from "@/platform/keymap";
 import { useFindOptions, useFindSessions } from "@/editor/core/view/FindBar";
 import { useProject } from "@/platform/project";
+import { ContextMenuHost } from "@/ui";
+
+const mocks = vi.hoisted(() => ({ findUsages: vi.fn() }));
+vi.mock("@/features/code-insight/usages", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/code-insight/usages")>()),
+  findUsages: mocks.findUsages,
+}));
 
 const externalCalls: unknown[][] = [];
 const texts: Record<string, string> = { HEAD: "foo\nbar\nfoo\n", abc123: "foo\nbaz\nfoo\n" };
@@ -39,6 +46,7 @@ vi.mock("@/editor/api", async (importOriginal) => ({
   attachDocument: (path: string) =>
     Promise.resolve({
       path,
+      doc: 1,
       text: () => "foo\nqux\nfoo\n",
       contents: () => Text.of("foo\nqux\nfoo\n".split("\n")),
       lineEnding: () => "lf",
@@ -350,6 +358,31 @@ describe("Blank diff and Swap Sides", () => {
     expect(screen.queryByRole("button", { name: "Swap Sides" })).toBeNull();
     const right = await pane(1);
     expect(right.state.readOnly).toBe(true);
+  });
+});
+
+describe("Find Usages in the diff's context menu", () => {
+  it("offers it on the working-copy pane at the clicked symbol, and not on the revision pane", async () => {
+    render(
+      <>
+        <DiffEditor input={working} />
+        <ContextMenuHost />
+      </>,
+    );
+    const right = await pane(1);
+    // jsdom has no layout, so pin where the right-click lands: the start of the first line.
+    vi.spyOn(right, "posAtCoords").mockReturnValue(0);
+    fireEvent.contextMenu(right.dom.querySelector(".cm-line")!, { clientX: 1, clientY: 1 });
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Find Usages/ }));
+    expect(mocks.findUsages).toHaveBeenCalledWith(
+      expect.objectContaining({ doc: 1, path: "/p/a.ts", line: 0, col: 0, word: "foo" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("menuitem", { name: /Find Usages/ })).toBeNull());
+
+    // The revision side is static text: no document to search from.
+    const left = await pane(0);
+    fireEvent.contextMenu(left.dom.querySelector(".cm-line")!, { clientX: 1, clientY: 1 });
+    expect(screen.queryByRole("menuitem", { name: /Find Usages/ })).toBeNull();
   });
 });
 
