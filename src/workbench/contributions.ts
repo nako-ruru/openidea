@@ -10,7 +10,6 @@
  */
 import {
   createContext,
-  createElement,
   useContext,
   useEffect,
   useRef,
@@ -18,6 +17,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { PaneShownProvider, usePaneShown } from "@/ui/paneShown";
 import type {
   BuildKind,
   CommitSelection,
@@ -26,6 +26,7 @@ import type {
   DataSource,
   FileMatches,
   Location,
+  RequestId,
   SearchQuery,
   RunConfig,
   RunId,
@@ -35,6 +36,7 @@ import { getContext } from "@/platform/context";
 import { tx } from "@/platform/i18n";
 import { argKeys, contextFor, getAction, isActionVisible } from "@/platform/actions";
 import { notifyEach } from "@/platform/listeners";
+import type { JavaBuildFollower } from "@/platform/javaLaunch";
 import type { ProjectType } from "@/ui/projectType";
 import type { MenuItem } from "@/ui/Menu";
 import type { DragData } from "@/ui/pointerDrag";
@@ -94,6 +96,11 @@ export interface ToolWindowContribution {
    */
   stripe?: "shown" | "onUse";
   /**
+   * Whether the open project uses it (a .NET or Android one): when not, it stays out of the
+   * stripe's "…" and the phone's More (`toolwindows/availability`); actions still open it.
+   */
+  appliesToProject?: () => Promise<boolean>;
+  /**
    * Its content lasts only while the project is open (run and debug sessions, search results),
    * so it isn't reopened with the project.
    */
@@ -148,6 +155,11 @@ export interface EditorKindContribution {
   kind: string;
   component: ComponentType<{ input: EditorInput }>;
   title: (input: EditorInput) => string;
+  /**
+   * The tab's name can be edited in place (agent session tabs). `title` is already
+   * trimmed; an empty string restores the automatic title.
+   */
+  rename?(input: EditorInput, title: string): void | Promise<void>;
   icon?: (input: EditorInput) => string;
   /** Small marker rendered in the tab's trailing slot (a status dot for live state). */
   trailing?: (input: EditorInput) => ReactNode;
@@ -512,15 +524,37 @@ export function registerWorktreeReviewProvider(lookup: WorktreeReviewProvider): 
   };
 }
 
-const PaneShown = createContext(true);
-/** Kept-alive contents can move between editor tabs and tool windows, or nest inside either. */
-function PaneShownProvider({ value, children }: { value: boolean; children?: ReactNode }) {
-  const parentShown = useContext(PaneShown);
-  return createElement(PaneShown.Provider, { value: parentShown && value }, children);
+type LaunchBuildFollowerFactory = (
+  request: RequestId,
+  title: string,
+  report?: (text: string, kind?: "system" | "stderr") => void,
+) => JavaBuildFollower;
+
+let launchBuildFollower: LaunchBuildFollowerFactory | null = null;
+
+export function registerLaunchBuildFollower(factory: LaunchBuildFollowerFactory): () => void {
+  launchBuildFollower = factory;
+  return () => {
+    if (launchBuildFollower === factory) launchBuildFollower = null;
+  };
 }
+
+export function followLaunchBuild(
+  request: RequestId,
+  title: string,
+  report?: (text: string, kind?: "system" | "stderr") => void,
+): JavaBuildFollower {
+  return (
+    launchBuildFollower?.(request, title, report) ?? {
+      onEvent() {},
+      finish() {},
+    }
+  );
+}
+
 export const EditorShownProvider = PaneShownProvider;
 export const ToolWindowShownProvider = PaneShownProvider;
-export const usePaneShown = () => useContext(PaneShown);
+export { usePaneShown };
 
 const EditorTabId = createContext<string | null>(null);
 export const EditorTabIdProvider = EditorTabId.Provider;
@@ -953,6 +987,16 @@ export interface EditorService {
   documentHistory?(command: "undo" | "redo"): boolean;
   /** Go to Declaration's chooser ("Choose Declaration of `name`") over `targets`, below `anchor`. */
   chooseDeclaration?(targets: DeclarationChoice[], name: string, anchor: { x: number; y: number }): Promise<void>;
+  /** Captures current per-split panel percentages so they can be restored after maximizing an editor pane. */
+  snapshotSplitLayouts?(): Record<string, Record<string, number>>;
+  /** Whether the active editor pane sits in a split whose sibling panes can still be squeezed smaller. */
+  canMaximizeActiveSplit?(): boolean;
+  /** Whether the active editor pane is currently maximized inside its splits. */
+  isActiveSplitMaximized?(): boolean;
+  /** Squeezes sibling editor splits around the active pane to their minimum size. */
+  maximizeActiveSplit?(): boolean;
+  /** Restores saved editor split layouts, falling back to equal sizes when a split changed. */
+  restoreSplitLayouts?(saved?: Record<string, Record<string, number>> | null): boolean;
 }
 
 /** A target of {@link EditorService.chooseDeclaration}: an index symbol's place, name and container. */
@@ -1111,6 +1155,12 @@ export const notifications = (): NotificationService =>
 export const maybeEditorService = (): EditorService | undefined => services.editor;
 /** Creates terminal widgets; provided by the terminal feature. */
 export const embeddedTerminal = (): EmbeddedTerminalFactory | undefined => services.embeddedTerminal;
+/** The Project view's context menu for a file or folder at `at`; provided by the project view. */
+export type ProjectItemMenu = (path: string, dir: boolean, at: { x: number; y: number }) => Promise<MenuItem[]>;
+let projectItemMenuImpl: ProjectItemMenu | undefined;
+export const provideProjectItemMenu = (f: ProjectItemMenu | undefined) => void (projectItemMenuImpl = f);
+/** The navigation bar's right-click: the same menu as the item in the Project view. */
+export const projectItemMenu = (): ProjectItemMenu | undefined => projectItemMenuImpl;
 /** Run output by process; provided by the run feature. */
 export const runOutput = (): RunOutputService | undefined => services.runOutput;
 
