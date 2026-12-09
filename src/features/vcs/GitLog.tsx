@@ -87,6 +87,7 @@ export function GitTabs() {
   const available = useVcs((s) => s.available);
   const external = useGitLog((s) => s.logTabs.some((t) => t.id === s.tab && t.readOnly));
   const { tabs, shown } = useGitTabs();
+  const system = useConsoleSystem();
   if (!available && !external) return null;
   return (
     <Tabs
@@ -95,7 +96,7 @@ export function GitTabs() {
       activeId={shown}
       onSelect={selectGitTab}
       onClose={(id) => (isSvnUpdateTab(id) ? closeSvnUpdateTab(id) : closeLogTab(id))}
-      aria-label="Git"
+      aria-label={system === "git" ? "Git" : system === "subversion" ? "Subversion" : tx("Version Control")}
       panelIdPrefix="openidea-git"
       items={tabItems(tabs)}
     />
@@ -146,7 +147,7 @@ export function GitToolWindow() {
       ) : shown === "svnInfo" ? (
         <SvnWorkingCopiesPanel />
       ) : isSvnUpdateTab(shown) ? (
-        <SvnUpdateInfo id={shown} />
+        <SvnUpdateInfo key={shown} id={shown} />
       ) : null}
       {keptLog && (
         <div ref={logHost} className={clsx(styles.logHost, !logShown && styles.logHidden)} inert={!logShown}>
@@ -168,6 +169,7 @@ export function LogView() {
   const shown = useGitLog((s) => s.shownLog);
   const active = !scope || scope === shown;
   const version = useVcs((s) => s.version);
+  const refsVersion = useVcs((s) => s.refsVersion);
   const commits = useGitLog((s) => s.commits);
   const selection = useGitLog((s) => s.selection);
   const root = useVcs((s) => s.root);
@@ -225,7 +227,7 @@ export function LogView() {
     return () => {
       live = false;
     };
-  }, [repo, version, readOnly, scope]);
+  }, [repo, refsVersion, readOnly, scope]);
   useEffect(() => {
     if (!readOnly) return;
     let live = true;

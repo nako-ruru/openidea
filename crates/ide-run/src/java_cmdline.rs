@@ -121,7 +121,7 @@ fn path_options(args: &[String]) -> (Option<usize>, Option<usize>) {
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
-        if matches!(a, "-jar" | "-m" | "--module") || !a.starts_with('-') {
+        if matches!(a, "-jar" | "-m" | "--module") || !a.starts_with(['-', '@']) {
             break;
         }
         if WITH_VALUE.contains(&a) {
@@ -238,8 +238,8 @@ pub fn shorten_classpath_to_jar(
 }
 
 /// Where launches put their pathing jars / argfiles.
-pub fn default_temp_dir() -> PathBuf {
-    std::env::temp_dir().join("openidea-classpath")
+pub fn default_temp_dir() -> std::io::Result<PathBuf> {
+    ide_core::private_temp::dir("classpath")
 }
 
 fn temp_file(dir: &Path, ext: &str) -> PathBuf {
@@ -421,6 +421,9 @@ mod tests {
         assert_eq!(path_options(&a), (Some(3), Some(1)));
         assert_eq!(path_options(&strings(&["-jar", "app.jar", "-cp", "x"])), (None, None));
         assert_eq!(path_options(&strings(&["Main", "-cp", "x"])), (None, None));
+        // An argument file is one of the VM options (#8815).
+        let a = strings(&[r"@C:\opts.vmoptions", "-cp", "x.jar", "Main"]);
+        assert_eq!(path_options(&a), (Some(2), None));
     }
 
     #[test]

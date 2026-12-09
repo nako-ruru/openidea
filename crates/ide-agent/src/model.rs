@@ -138,6 +138,10 @@ pub struct AgentTask {
     pub title: String,
     /// [`AgentProvider::id`].
     pub provider: String,
+    /// Previous providers up to their exclusive end index in the IDE conversation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[specta(optional)]
+    pub previous_agents: Box<Vec<AgentSegment>>,
     /// Model the task runs on (its `model` setting), when known.
     pub model: Option<String>,
     pub status: AgentStatus,
@@ -323,7 +327,7 @@ pub enum AgentConfigVia {
     Model,
 }
 
-/// A session setting: an ACP select config option, or the older `modes` / `models`.
+/// A session setting: an ACP select or boolean config option, or the older `modes` / `models`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentConfigOption {
@@ -339,6 +343,11 @@ pub struct AgentConfigOption {
     pub default_value: Option<String>,
     pub values: Vec<AgentConfigValue>,
     pub via: AgentConfigVia,
+    /// An ACP `type: "boolean"` option: `values` are its two states (`"false"`, `"true"`) and
+    /// the setter sends a JSON bool rather than a string.
+    #[serde(default)]
+    #[specta(optional)]
+    pub boolean: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
@@ -457,10 +466,25 @@ impl AgentImage {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSegment {
+    pub provider: String,
+    pub end_entry: u32,
+}
+
 /// A message to the agent: text, plus files to look at and images.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentPrompt {
+    /// Continue this task with the selected provider when the message is dispatched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub target_provider: Option<String>,
+    /// Settings to apply to the recipient before dispatching this message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[specta(optional)]
+    pub target_config: Vec<AgentConfigChoice>,
     pub text: String,
     pub files: Vec<IpcPath>,
     pub images: Vec<AgentImage>,
@@ -1574,6 +1598,9 @@ pub struct AgentPluginCapabilities {
     pub hook_files: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stdio_commands: Vec<String>,
+    /// Language server commands (`.lsp.json`, `lsp.json`, a manifest's `lspServers`) the agent starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lsp_commands: Vec<String>,
     #[serde(default)]
     pub has_lsp: bool,
     #[serde(default)]
@@ -1581,7 +1608,7 @@ pub struct AgentPluginCapabilities {
     /// Harnesses that have native non-portable components (hooks, subagents, canvases/apps, LSP) in this bundle.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub native_harnesses: Vec<String>,
-    /// Deterministic BLAKE3 hex digest of executable capabilities (`stdio_commands` + `hook_files` contents).
+    /// Deterministic BLAKE3 hex digest of executable capabilities (`stdio_commands`, `lsp_commands` and `hook_files` contents).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub capability_hash: Option<String>,
@@ -1865,6 +1892,12 @@ pub struct McpImportSelection {
 pub struct McpToolSummary {
     pub name: String,
     pub description: Option<String>,
+    /// The group the IDE's own server lists the tool under (Settings › Exposed IDE Tools).
+    #[serde(default)]
+    pub category: Option<String>,
+    /// Turned off in the IDE's own server's settings: not listed to clients.
+    #[serde(default)]
+    pub disabled: bool,
 }
 
 /// Result of testing/probing an MCP server (`initialize` + `tools/list`).

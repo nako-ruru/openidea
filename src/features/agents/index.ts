@@ -15,6 +15,7 @@ import { isVirtualUri } from "@/platform/virtualDocs";
 import { call, commands } from "@/platform/ipc";
 import {
   maybeEditorService,
+  provideAgentsService,
   registerAgentContextSource,
   registerEditorDropHandler,
   registerEditorKind,
@@ -62,6 +63,7 @@ import {
   connect,
   disconnect,
   openHome,
+  openTaskWithPrompt,
   refreshModels,
   refreshProviders,
   refreshTaskModels,
@@ -270,6 +272,7 @@ export function activate(): () => void {
     registerTitleItem({
       id: "agents.newTask",
       title: "New Agent Task",
+      icon: "toolwindow-agents",
       align: "right",
       priority: 10,
       component: NewTaskTitleItem,
@@ -510,7 +513,9 @@ export function activate(): () => void {
       },
     ]),
   ];
+  provideAgentsService({ openTaskWithPrompt });
   return () => {
+    provideAgentsService(undefined);
     disposers.reverse().forEach((d) => d());
     disconnect();
   };
