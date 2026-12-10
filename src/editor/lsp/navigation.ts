@@ -66,10 +66,21 @@ import { executeAction } from "@/platform/actions";
 import { basename, relativePath, useProject } from "@/platform/project";
 import { materializedLibraryContainer } from "@/platform/libraryOrigin";
 import { fileIconName } from "@/ui";
-import { NO_SERVER, debounce, docOf, isUnavailable, lspDoc, lspRequest, reportLspError } from "./lsp";
+import {
+  NO_SERVER,
+  debounce,
+  docOf,
+  isUnavailable,
+  lspDoc,
+  lspRequest,
+  reportLspError,
+  viaWorkingCopy,
+  workingCopyTarget,
+} from "./lsp";
 import { offsetToPos, offsetsToRange, rangeContains, rangeToOffsets } from "./positions";
 import { componentRegistration, tagNameAt } from "./vueComponentRegistration";
 import { revealJavaPackage } from "./javaPackageNavigation";
+import { propertyKeyAt, propertyKeyTargets } from "./propertyKeyNavigation";
 import {
   SYNTAX_NOTE,
   declarationFallback,
@@ -492,7 +503,9 @@ const latestGesture = new WeakMap<EditorView, number>();
 const pendingGestureHints = new WeakMap<EditorView, () => void>();
 let gestures = 0;
 
-export async function gotoTargets(view: EditorView, kind: GotoKind, at?: number) {
+export async function gotoTargets(view: EditorView, kind: GotoKind, at?: number): Promise<void> {
+  if (!docOf(view) && view.state.facet(workingCopyTarget))
+    return viaWorkingCopy(view, at ?? view.state.selection.main.head, (v) => gotoTargets(v, kind));
   // Navigating closes the hover popups (quick documentation, problems), as IntelliJ hides its
   // hints: a diff's popups live under `document.body` and would stay over the target's tab.
   if (hasHoverTooltips(view.state)) view.dispatch({ effects: closeHoverTooltips });
@@ -920,6 +933,30 @@ async function gotoResolved(
     if (declaration && !fromSyntax && doc.language === "java" && (await revealJavaPackage(view, doc.path, offset)))
       return;
     if (superseded()) return;
+    // A property key in a string literal (`getProperty("a.b")`, Spring's `${a.b}`): IDEA resolves it
+    // to the key in the project's `.properties` (and for a placeholder `application.yml`).
+    const propertyKey =
+      declaration && !fromSyntax && (doc.language === "java" || doc.language === "kotlin")
+        ? propertyKeyAt(view.state.doc.lineAt(offset).text, offset - view.state.doc.lineAt(offset).from)
+        : null;
+    if (propertyKey) {
+      const keys = await propertyKeyTargets(propertyKey);
+      if (superseded()) return;
+      if (keys.length === 1) {
+        await navigateTo(keys[0]!);
+        return;
+      }
+      if (keys.length > 1) {
+        openPopup({
+          kind: "list",
+          anchor: caretAnchor(view, offset),
+          title: chooserTitle(kind, propertyKey.key, keys.length),
+          items: await locationItems(keys),
+          pin: pinToFind(propertyKey.key, keys),
+        });
+        return;
+      }
+    }
     // ⌘B on a declaration's own name shows its usages also when the server has no definition
     // there instead of answering the declaration itself (kotlin-language-server).
     if (kind === "definition" && !fromSyntax && (await onDeclarationName(view, offset))) {
@@ -1955,6 +1992,26 @@ const highlightPlugin = ViewPlugin.fromClass(
     }
   },
 );
+
+/** ⌘/Ctrl-click in a revision pane (no document, so no link plugin): the same gesture as in an editor. */
+export function workingCopyNavigation(): Extension {
+  return EditorView.domEventHandlers({
+    mousedown(e, view) {
+      if (e.button !== 0 || isAddCaretGesture(e) || isRectangularSelectionGesture(e) || !isNavigationHoverGesture(e))
+        return false;
+      // The actions are enabled only once this pane has focus, so the click focuses it first.
+      if (!view.hasFocus) placeCaretAndFocus(view, e);
+      if (
+        dispatchMouseShortcut(e, () => placeCaretAndFocus(view, e) != null) ||
+        (isNavigationGesture(e) && navigateFromPointer(view, e))
+      ) {
+        e.preventDefault();
+        return true;
+      }
+      return false;
+    },
+  });
+}
 
 export function navigationExtension(): Extension {
   return [
