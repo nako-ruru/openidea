@@ -1,0 +1,6 @@
+# Tauri rewrites these on every build. Its generator emits LF while a Windows
+# checkout (core.autocrlf=true) writes CRLF, so after any local `cargo build`
+# these files showed as modified with an empty diff. Pin them to LF on both
+# sides so the working tree matches what the generator writes.
+vendor/tauri-plugin-mcp-bridge/permissions/** text eol=lf
+mobile/gen/schemas/** text eol=lf
