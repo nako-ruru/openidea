@@ -1,10 +1,11 @@
 import type { Commit, LogDetails } from "@/bindings";
 import { writeClipboardText } from "@/platform/clipboard";
 import { tx } from "@/platform/i18n";
-import { Dialog, Icon, selectableText } from "@/ui";
+import { Dialog, Icon, selectableText, showContextMenu } from "@/ui";
 import { notifications } from "@/workbench/contributions";
 import clsx from "clsx";
 import { CommitMessageContent } from "../CommitMessageContent";
+import { copyWithHint } from "../copyRepositoryPath";
 import styles from "../GitLog.module.css";
 import { IssueText } from "../issueLinks";
 import { useCommitDetails } from "../logDetails";
@@ -137,7 +138,21 @@ export function CommitMessage({
               ? details.containingBranches.map((branch, i) => (
                   <span key={branch}>
                     {i > 0 ? ", " : ""}
-                    <button type="button" className={styles.linkButton} onClick={() => goTo(branch)}>
+                    <button
+                      type="button"
+                      className={styles.linkButton}
+                      onClick={() => goTo(branch)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        showContextMenu(e, [
+                          {
+                            label: tx("Copy Branch Name"),
+                            icon: "copy",
+                            run: () => void copyWithHint(branch),
+                          },
+                        ]);
+                      }}
+                    >
                       {branch}
                     </button>
                   </span>
