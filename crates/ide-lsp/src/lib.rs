@@ -3567,6 +3567,13 @@ impl LspManager {
         }
         let mut v = out.finish(References::default())?;
         convert::dedup_locations(&mut v.locations);
+        tracing::debug!(
+            "references finish: project_wide={} lang={} targets={} hits={}",
+            project_wide,
+            snap.language.as_str(),
+            targets.len(),
+            v.locations.len()
+        );
         if project_wide && let Some(t) = targets.first().filter(|_| snap.language.as_str() == "go") {
             // Usages in other modules take a view per module: those in reach come first.
             if let Some(partial) = partial

@@ -260,6 +260,11 @@ impl LspManager {
         cancel: &CancellationToken,
         callers: bool,
     ) -> GoMentions {
+        tracing::debug!(
+            "go mentions enter lang={} open_close={}",
+            snap.language.as_str(),
+            t.caps().open_close
+        );
         if snap.language.as_str() != "go" || !t.caps().open_close {
             return GoMentions::default();
         }
@@ -435,6 +440,15 @@ impl LspManager {
     /// they are closed when the returned guard drops. Files too large or not
     /// readable as text are left out and flagged on the guard.
     async fn open_transient(&self, t: &Target, files: Vec<PathBuf>, cancel: &CancellationToken) -> TransientFiles<'_> {
+        tracing::debug!(
+            "open_transient {} files: {}",
+            files.len(),
+            files
+                .iter()
+                .map(|f| f.file_name().unwrap_or_default().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
         // The server already sees the user's files, however large.
         let open: HashSet<PathBuf> = self.docs.lock().values().map(|d| d.canonical.clone()).collect();
         let (read, skipped) = {
