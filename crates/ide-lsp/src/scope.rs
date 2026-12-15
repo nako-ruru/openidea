@@ -264,6 +264,7 @@ impl LspManager {
             return GoMentions::default();
         }
         let Some(word) = search_word(snap, pos) else { return GoMentions::default() };
+        tracing::debug!("go mentions word={word} in {}", snap.path.display());
         let declarations: Vec<Location> = self
             .goto_in(snap, std::slice::from_ref(t), "textDocument/definition", pos, Some(cancel), None)
             .await
@@ -292,6 +293,15 @@ impl LspManager {
             return GoMentions::default();
         }
         // Open, each file gives gopls a view to resolve its mentions in (its module, its build).
+        tracing::debug!(
+            "go mentions opening {} files: {}",
+            files.len(),
+            files
+                .iter()
+                .map(|(f, _, _)| f.file_name().unwrap_or_default().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
         let _opened = self.open_transient(t, files.iter().map(|(f, _, _)| f.clone()).collect(), cancel).await;
         let texts: Vec<(PathBuf, Arc<DocText>)> =
             files.iter().map(|(path, text, _)| (path.clone(), Arc::new(text.clone()))).collect();
@@ -476,9 +486,12 @@ impl LspManager {
                 let params = json!({
                     "textDocument": { "uri": uri, "languageId": language, "version": 0, "text": text }
                 });
-                if let Err(e) = t.run.peer.notify("textDocument/didOpen", params) {
-                    tracing::debug!("{}: didOpen: {e}", t.server.name);
+                match t.run.peer.notify("textDocument/didOpen", params) {
+                    Ok(()) => tracing::debug!("transient open {} {}", t.server.name, path.display()),
+                    Err(e) => tracing::debug!("{}: didOpen: {e}", t.server.name),
                 }
+            } else {
+                tracing::debug!("transient already held {} {}", t.server.name, path.display());
             }
             guard.files.push((path, uri));
         }
@@ -596,11 +609,11 @@ impl Drop for TransientFiles<'_> {
             // Under the documents lock, so a user `didOpen` of the same file can't interleave.
             let _docs = self.mgr.docs.lock();
             for (path, uri) in self.files.drain(..) {
-                if self.server.release_transient(&path, self.run.generation)
-                    && let Err(e) =
-                        self.run.peer.notify("textDocument/didClose", json!({ "textDocument": { "uri": uri } }))
-                {
-                    tracing::debug!("{}: didClose: {e}", self.server.name);
+                if self.server.release_transient(&path, self.run.generation) {
+                    match self.run.peer.notify("textDocument/didClose", json!({ "textDocument": { "uri": uri } })) {
+                        Ok(()) => tracing::debug!("transient close {} {}", self.server.name, path.display()),
+                        Err(e) => tracing::debug!("{}: didClose: {e}", self.server.name),
+                    }
                 }
             }
         }

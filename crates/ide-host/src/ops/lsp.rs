@@ -1773,6 +1773,11 @@ pub async fn lsp_references(
     libraries: bool,
     on_partial: super::Channel<References>,
 ) -> IdeResult<References> {
+    if let Ok(project) = host.project(window)
+        && let Ok((path, _)) = project.documents.identity(doc)
+    {
+        tracing::debug!("references {} line={} col={}", path.display(), pos.line, pos.col);
+    }
     // The revision pane's document: its `git-revision:` URI never reaches the
     // servers (they reject it), so the search runs through the working copy
     // swapped to the blob's text instead — the same isolation as a jump.
