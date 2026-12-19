@@ -561,6 +561,7 @@ export function FilterBar({ fileHistory = false }: { fileHistory?: boolean }) {
                     filters.text,
                     filters.path,
                     filters.paths?.join(", "),
+                    filters.repositories?.length ? `${tx("Repositories")}: ${filters.repositories.join(", ")}` : "",
                     filters.date?.label,
                   ]
                     .filter(Boolean)

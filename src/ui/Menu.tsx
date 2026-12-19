@@ -477,7 +477,7 @@ export function MenuList({
                 activate(i, e, openChild);
               }}
               // A native title over the dots would show beside their tooltip.
-              title={more ? undefined : r.hint}
+              {...tooltipAttrs(more ? undefined : r.hint)}
               {...(more ? tooltipAttrs(r.hint, undefined, true) : {})}
             >
               {numbers && (
@@ -490,7 +490,10 @@ export function MenuList({
                   {r.checked ? <Icon name="check" size={13} /> : r.icon ? <Icon name={r.icon} size={14} /> : null}
                 </span>
               )}
-              <span className={clsx(styles.label, split > 0 && styles.splitLabel)} title={r.hint ? undefined : r.label}>
+              <span
+                className={clsx(styles.label, split > 0 && styles.splitLabel)}
+                {...tooltipAttrs(r.hint ? undefined : r.label)}
+              >
                 {split ? (
                   <>
                     <span className={styles.labelStart}>{characters.slice(0, split).join("")}</span>
@@ -501,7 +504,7 @@ export function MenuList({
                 )}
               </span>
               {r.shortcut && (
-                <span className={styles.shortcut} title={r.shortcut}>
+                <span className={styles.shortcut} {...tooltipAttrs(r.shortcut)}>
                   {r.shortcut}
                 </span>
               )}
