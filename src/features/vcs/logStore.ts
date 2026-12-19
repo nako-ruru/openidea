@@ -1,5 +1,5 @@
 /** Git log tool window state: filters, paged commits, graph, selection. */
-import { commitKey, commitRepo, mergeRepoLogs, type RepoCommit } from "./multiRoot";
+import { branchesByRepo, commitKey, commitRepo, mergeRepoLogs, type RepoCommit } from "./multiRoot";
 import { create } from "zustand";
 import { useContext } from "react";
 import { LogIdContext } from "./logContext";
@@ -995,6 +995,101 @@ function dedupeBy<K>(items: K[], key: (item: K) => string): K[] {
 /** A filter name that is a commit hash: kept in the query untested, git resolves (or rejects) it. */
 const isRevisionLike = (ref: string) => /^[0-9a-f]{7,40}$/i.test(ref);
 
+/**
+ * Recomputes which Branch filter names resolve nowhere in the project. It runs after the query
+ * is fired, off the shared ref cache, so the first page never waits for it (#10959). A changed
+ * result updates the warning and reloads the page — dropping the names while they stay in the
+ * filter (struck through in the popup), or showing them again once they resolve — and converges
+ * when the result stops changing.
+ */
+async function verifyStaleBranches(
+  id: string,
+  branches: readonly string[],
+  scopeRoots: readonly string[],
+  projectRoots: readonly string[],
+  seeded: Record<string, Branch[]>,
+): Promise<void> {
+  const filterNames = branches.filter((ref) => ref !== "HEAD" && !isRevisionLike(ref));
+  const publish = (stale: string[]) => {
+    // The filter moved on while the lists were read: this result belongs to the old filter.
+    if (logState(id).filters.branches !== branches) return;
+    const current = logState(id).staleBranches;
+    if (current.length === stale.length && stale.every((n) => current.includes(n))) return;
+    setViewState(id, { staleBranches: stale });
+    void reloadLog({ preserve: true }, id);
+  };
+  if (!filterNames.length) {
+    publish([]);
+    return;
+  }
+  const unreadable = new Set<string>();
+  const known = new Set<string>();
+  let complete = true;
+  const absorb = (names: Iterable<string>) => {
+    for (const n of names) known.add(n);
+  };
+  const readBranches = async (root: string): Promise<string[] | null> => {
+    const seed = seeded[root];
+    if (seed) return seed.map((b) => b.name);
+    try {
+      return (await branchLines(root)).map((b) => b.name);
+    } catch {
+      return null;
+    }
+  };
+  const branchReads = await Promise.all(scopeRoots.map(async (root) => ({ root, names: await readBranches(root) })));
+  for (const { root, names } of branchReads) {
+    if (!names) {
+      unreadable.add(root);
+      complete = false;
+      continue;
+    }
+    absorb(names);
+  }
+  if (filterNames.some((n) => !known.has(n))) {
+    // Not a branch of the scoped repositories: the tag lists may still hold it. Shared and
+    // cached like the branch lists, so this costs no download when the pane read them already.
+    const tagReads = await Promise.all(
+      scopeRoots.map(async (root): Promise<readonly [string, string[] | null]> => {
+        if (unreadable.has(root)) return [root, null] as const;
+        try {
+          return [root, await tagLines(root)] as const;
+        } catch {
+          return [root, null] as const;
+        }
+      }),
+    );
+    for (const [root, tags] of tagReads) {
+      if (!tags) {
+        unreadable.add(root);
+        complete = false;
+      } else absorb(tags);
+    }
+    if (filterNames.some((n) => !known.has(n)) && projectRoots.length > scopeRoots.length) {
+      // A name another repository of the project owns is not stale: it is out of this log's scope.
+      const others = projectRoots.filter((r) => !scopeRoots.includes(r));
+      const otherReads = await Promise.all(
+        others.map(async (root): Promise<readonly [string, string[]] | null> => {
+          try {
+            return [root, [(await branchLines(root)).map((b) => b.name), await tagLines(root)]] as const;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      for (const entry of otherReads) {
+        if (!entry) {
+          complete = false;
+          continue;
+        }
+        absorb(entry[1][0]);
+        absorb(entry[1][1]);
+      }
+    }
+  }
+  publish(complete ? filterNames.filter((n) => !known.has(n)) : []);
+}
+
 export function recentFilterValues<K extends keyof LogFilters>(name: K): LogFilters[K][] {
   try {
     const raw: unknown = JSON.parse(
@@ -1252,95 +1347,37 @@ function loadPage(replace: boolean, id: string, before = false): Promise<void> {
       const limit = Math.min(replace ? Math.max(PAGE, s.commits.length) : PAGE, cap - loaded);
       const nonNullRoots = roots.filter((r): r is string => !!r);
       const projectRoots = useVcs.getState().roots;
-      // The query may only carry names a repository resolves: a stale or foreign name used to
-      // fail the whole query and blank the Log, which contradicts the filter's OR semantics —
-      // an unresolvable member simply contributes nothing. Names no project repository resolves
-      // are collected as `staleBranches` and surfaced as a warning instead. A repository whose
-      // refs cannot be read keeps the names as before: git is the judge there.
-      const filterNames = f.branchTargets?.length
-        ? []
-        : f.branches.filter((ref) => ref !== "HEAD" && !isRevisionLike(ref));
-      const unreadable = new Set<string>();
-      const fetched = filterNames.length
-        ? await Promise.all(
-            nonNullRoots.map(async (r): Promise<readonly [string, Branch[] | null]> => {
-              try {
-                return [r, await branchLines(r)] as const;
-              } catch {
-                return [r, null] as const;
-              }
-            }),
-          )
-        : [];
-      for (const [r, list] of fetched) if (!list) unreadable.add(r);
-      const refs: Record<string, Branch[]> = {};
-      if (filterNames.length) {
-        for (const [r, list] of fetched) if (list) refs[r] = list;
-      } else {
-        for (const r of nonNullRoots) {
-          const cached = cachedGitBranches(r);
-          if (cached) refs[r] = cached;
-        }
-      }
-      let scopeTags: Record<string, string[]> | null = null;
-      let staleBranches: string[] = [];
-      if (filterNames.length) {
-        const known = new Set<string>();
-        let complete = unreadable.size === 0;
-        const absorb = (names: Iterable<string>) => {
-          for (const n of names) known.add(n);
-        };
-        for (const list of Object.values(refs)) absorb(list.map((b) => b.name));
-        // Tags are cached by tagLines; read them whenever a filter is active, so a name that is
-        // a tag here and a branch in another repository still resolves for this repository.
-        const tagReads = await Promise.all(
-          nonNullRoots.map(async (r): Promise<readonly [string, string[] | null]> => {
-            if (unreadable.has(r)) return [r, null] as const;
-            try {
-              return [r, await tagLines(r)] as const;
-            } catch {
-              return [r, null] as const;
-            }
-          }),
-        );
-        scopeTags = Object.fromEntries(tagReads.flatMap((entry) => (entry[1] ? [[entry[0], entry[1]] as const] : [])));
-        for (const [r, tags] of tagReads) {
-          if (!tags) {
-            unreadable.add(r);
-            complete = false;
-          } else absorb(tags);
-        }
-        if (filterNames.some((n) => !known.has(n)) && projectRoots.length > nonNullRoots.length) {
-          // A name another repository of the project owns is not stale: it is simply out of
-          // this log's scope. Read lazily: only when a name is missing from the scoped lists.
-          const others = projectRoots.filter((r) => !nonNullRoots.includes(r));
-          const otherReads = await Promise.all(
-            others.map(async (r): Promise<readonly [string, { branches: string[]; tags: string[] }] | null> => {
-              try {
-                return [r, { branches: (await branchLines(r)).map((b) => b.name), tags: await tagLines(r) }] as const;
-              } catch {
-                return null;
-              }
+      // The Paths filter can narrow a multi-repository project to a single root: ownership
+      // still has to be resolved then, or a name another repository owns reaches the query.
+      const needsBranchOwnership =
+        projectRoots.length > 1 && !f.branchTargets?.length && f.branches.some((ref) => ref !== "HEAD");
+      const refs: Record<string, Branch[]> = needsBranchOwnership
+        ? await branchesByRepo(nonNullRoots)
+        : Object.fromEntries(
+            nonNullRoots.flatMap((r) => {
+              const cached = cachedGitBranches(r);
+              return cached ? [[r, cached] as const] : [];
             }),
           );
-          for (const entry of otherReads) {
-            if (!entry) {
-              complete = false;
-              continue;
-            }
-            absorb(entry[1].branches);
-            absorb(entry[1].tags);
-          }
+      const knownRefs: Set<string> | null = needsBranchOwnership
+        ? new Set(
+            Object.values(refs)
+              .flat()
+              .map((b) => b.name),
+          )
+        : null;
+      if (knownRefs && projectRoots.length > nonNullRoots.length) {
+        const missing = f.branches.filter((ref) => ref !== "HEAD" && !knownRefs.has(ref));
+        if (missing.length) {
+          const others = projectRoots.filter((root) => !nonNullRoots.includes(root));
+          for (const b of Object.values(await branchesByRepo(others)).flat()) knownRefs.add(b.name);
         }
-        if (complete) staleBranches = filterNames.filter((n) => !known.has(n));
       }
-      setViewState(id, { staleBranches });
-      /** What a repository's query may include: the names it resolves itself. */
-      const owned = (repo: string | null, name: string): boolean => {
-        if (name === "HEAD" || isRevisionLike(name) || !repo || unreadable.has(repo)) return true;
-        if (refs[repo]?.some((b) => b.name === name)) return true;
-        return !!scopeTags?.[repo]?.includes(name);
-      };
+      // A name that resolves nowhere in the project is dropped from the query: it used to fail it
+      // and blank the Log, which contradicts the filter's OR semantics. The check runs after the
+      // query is fired and off the shared ref cache, so the first page never waits for it (#10959).
+      const staleNow = new Set(logState(id).staleBranches);
+      void verifyStaleBranches(id, f.branches, nonNullRoots, projectRoots, refs);
       let joined = false;
       const needsHydration = new Set<string>();
       const results = await Promise.allSettled(
@@ -1353,7 +1390,11 @@ function loadPage(replace: boolean, id: string, before = false): Promise<void> {
                     .map((target) => target.fullRef ?? target.ref),
                 ),
               ]
-            : f.branches.filter((ref) => owned(repo, ref));
+            : f.branches.filter(
+                (ref) =>
+                  !staleNow.has(ref) &&
+                  (!knownRefs || !knownRefs.has(ref) || (!!repo && refs[repo]?.some((b) => b.name === ref))),
+              );
           if (f.branches.length && !branches.length) return [];
           const config = (key: string) => call(commands.vcsConfigGet(repo, key)).catch(() => null);
           const [userEmail, userName] = await Promise.all([config("user.email"), config("user.name")]);
