@@ -65,7 +65,7 @@ export type MenuItem =
       danger?: boolean;
       /** `row`: the menu row that ran it, for a popup that opens next to it. */
       run?: (row?: HTMLElement) => void;
-      /** Run instead of `run` on ⌘-click (macOS) / Ctrl-click, e.g. "only this one" in a multi-choice filter. */
+      /** Run instead of `run` on 鈱?click (macOS) / Ctrl-click, e.g. "only this one" in a multi-choice filter. */
       runWithModifier?: () => void;
       /**
        * Leave the menu open after running, as IntelliJ keeps popups open for toggles
@@ -79,14 +79,14 @@ export type MenuItem =
       onActive?: () => void;
       submenu?: MenuItem[];
       /**
-       * The mark of a row with a submenu: the chevron, or `more` (⋯) for a row's own actions, as in the
+       * The mark of a row with a submenu: the chevron, or `more` (鈰? for a row's own actions, as in the
        * run configuration chooser: shown on the row under the pointer or with focus, and the submenu
        * opens from it (or Right Arrow), not by hovering the row.
        */
       submenuIcon?: "chevron" | "more";
       /** Run the item when activated. Hover, Right Arrow and the chevron open its submenu. */
       performOnSelect?: boolean;
-      /** The text the item copies, for choosers that show it (Copy Path/Reference…). */
+      /** The text the item copies, for choosers that show it (Copy Path/Reference鈥?. */
       preview?: string;
     };
 
@@ -158,7 +158,7 @@ export function resolveMenuItems(items: MenuItem[]): Resolved[] {
     });
   });
   while (out.length && out[out.length - 1]!.kind === "separator") out.pop();
-  // One action can appear several times with object args (Run with Coverage, Profile… all run
+  // One action can appear several times with object args (Run with Coverage, Profile鈥?all run
   // `run.withExecutor`): suffix repeats so React keys stay unique.
   const seen = new Map<string, number>();
   for (const r of out) {
@@ -193,7 +193,7 @@ interface MenuListProps {
   autoFocusFirst?: boolean;
   /**
    * Numeric mnemonics, like IDEA's Select In popup: label the first nine
-   * enabled rows 1–9 and activate one on that digit. Submenus never inherit it.
+   * enabled rows 1鈥? and activate one on that digit. Submenus never inherit it.
    */
   numbers?: boolean;
 }
@@ -208,7 +208,7 @@ export function MenuList({
   ...aria
 }: MenuListProps) {
   // Action enablement follows the context keys: opening the menu moves focus
-  // (e.g. editorTextFocus → popupOpen) right after the first render.
+  // (e.g. editorTextFocus 鈫?popupOpen) right after the first render.
   const document = useContext(PopupDocument) ?? globalThis.document;
   useContextKeys();
   const phone = useFormFactor((s) => s.formFactor === "phone");
@@ -297,7 +297,7 @@ export function MenuList({
       pointerHover.current = true;
       focusItem(i);
     }
-    // A row marked ⋯ opens its submenu from the dots or the keyboard, not by hovering.
+    // A row marked 鈰?opens its submenu from the dots or the keyboard, not by hovering.
     const next = resolved[i]?.submenu && resolved[i]?.submenuIcon !== "more" ? i : null;
     if (immediate) setOpenSub(next);
     else hoverTimer.current = setTimeout(() => setOpenSub(next), next === null ? 200 : 120);
@@ -429,7 +429,7 @@ export function MenuList({
       className={styles.menu}
       onKeyDown={onKeyDown}
       // A right-click in an open menu does nothing; without this it reaches whatever is under the
-      // menu in the component tree, e.g. the title bar's toolbar menu behind File › Open Recent.
+      // menu in the component tree, e.g. the title bar's toolbar menu behind File 鈥?Open Recent.
       onContextMenu={(e) => e.preventDefault()}
       onPointerMove={(e) => {
         if (e.currentTarget.contains(e.target as Node)) pointerMove({ x: e.clientX, y: e.clientY });
@@ -477,7 +477,7 @@ export function MenuList({
                 activate(i, e, openChild);
               }}
               // A native title over the dots would show beside their tooltip.
-              {...tooltipAttrs(more ? undefined : r.hint)}
+              title={more ? undefined : r.hint}
               {...(more ? tooltipAttrs(r.hint, undefined, true) : {})}
             >
               {numbers && (
@@ -504,7 +504,7 @@ export function MenuList({
                 )}
               </span>
               {r.shortcut && (
-                <span className={styles.shortcut} {...tooltipAttrs(r.shortcut)}>
+                <span className={styles.shortcut} title={r.shortcut}>
                   {r.shortcut}
                 </span>
               )}

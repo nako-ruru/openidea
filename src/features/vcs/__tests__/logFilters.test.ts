@@ -11,6 +11,34 @@ vi.mock("@/platform/ipc", async (importOriginal) => {
       ...real.commands,
       vcsLog: (repo: unknown, query: unknown) => vcsLog(repo, query),
       vcsConfigGet: (repo: unknown, key: string) => vcsConfigGet(repo, key),
+      // The log verifies filter names against the branch lists before querying: without the
+      // names existing, they would be treated as stale and dropped from the query.
+      vcsBranches: () =>
+        Promise.resolve({
+          status: "ok",
+          data: [
+            {
+              name: "main",
+              remote: false,
+              current: false,
+              upstream: null,
+              ahead: 0,
+              behind: 0,
+              lastCommitMs: 0,
+              commit: "c1",
+            },
+            {
+              name: "dev",
+              remote: false,
+              current: false,
+              upstream: null,
+              ahead: 0,
+              behind: 0,
+              lastCommitMs: 0,
+              commit: "c1",
+            },
+          ],
+        }),
     },
   };
 });
