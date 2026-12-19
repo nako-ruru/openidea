@@ -2960,6 +2960,7 @@
   "Install GitHub CLI (`gh`) to switch between multiple GitHub accounts.": "Install GitHub CLI (`gh`) to switch between multiple GitHub accounts.",
   "Install Go: https://go.dev/dl/": "Install Go: https://go.dev/dl/",
   "Install IDE Copy": "Install IDE Copy",
+  "Ignored branches not found in this project": "Ignored branches not found in this project",
   "Install ILSpy": "Install ILSpy",
   "Install Latest": "Install Latest",
   "Install MCP Server — {name}": "Install MCP Server — {name}",

@@ -6,6 +6,7 @@ import { useRowHeight } from "@/ui/density";
 import { tx } from "@/platform/i18n";
 import { favoritesInAny, isFavoriteBranch, sortLocal, sortRemote } from "./branches";
 import { useFavoriteBranchesOf } from "./branchOps";
+import { useGitLog } from "./logStore";
 import styles from "./GitLog.module.css";
 
 type Group = "local" | "remote";
@@ -22,6 +23,8 @@ type Row =
       favorite: boolean;
       nested: boolean;
       matches: number[] | null;
+      /** Selected, but no repository of the project has it any more. */
+      missing?: boolean;
     };
 
 const ROW_HEIGHT = 24;
@@ -39,6 +42,7 @@ function buildRows(
   favorites: readonly string[] | null,
   query: string,
   expanded: ReadonlySet<Group>,
+  missing: readonly string[],
 ): Row[] {
   const q = query.trim();
   const rows: Row[] = [];
@@ -49,6 +53,25 @@ function buildRows(
     return [{ type: "ref", key, value, label, current: !!b?.current, favorite, nested, matches }];
   };
   rows.push(...ref("HEAD", tx("HEAD (Current Branch)"), null, "ref:HEAD", false));
+  // Selected names the project no longer has: listed struck through so the selection stays
+  // visible (and removable) instead of silently shrinking.
+  const gone: Row[] = [];
+  for (const value of missing) {
+    const matches = q ? wordMatch(value, q) : null;
+    if (q && !matches) continue;
+    gone.push({
+      type: "ref",
+      key: `missing:${value}`,
+      value,
+      label: value,
+      current: false,
+      favorite: false,
+      nested: false,
+      matches,
+      missing: true,
+    });
+  }
+  if (gone.length) rows.push({ type: "section", key: "section:missing", label: tx("Missing") }, ...gone);
   const lists: Array<[Group, string, Branch[]]> = [
     ["local", tx("Local"), sortLocal(branches, favorites)],
     ["remote", tx("Remote"), sortRemote(branches, favorites)],
@@ -114,7 +137,15 @@ export function BranchFilterPopup({
         : favoritesOf(repos[0]),
     [branches, repos, favoritesOf],
   );
-  const rows = useMemo(() => buildRows(branches, favorites, query, expanded), [branches, favorites, query, expanded]);
+  const staleBranches = useGitLog((s) => s.staleBranches);
+  const missing = useMemo(
+    () => selected.filter((value) => value !== "HEAD" && staleBranches.includes(value)),
+    [selected, staleBranches],
+  );
+  const rows = useMemo(
+    () => buildRows(branches, favorites, query, expanded, missing),
+    [branches, favorites, query, expanded, missing],
+  );
   const activeIndex = rows[active] && !isSection(rows[active]!) ? active : firstSelectable(rows, isSection);
   const toggle = (group: Group, open: boolean) =>
     setExpanded((s) => {
@@ -219,7 +250,7 @@ export function BranchFilterPopup({
                   className={r.current ? styles.branchFilterCurrent : styles.branchFilterIcon}
                 />
                 <HighlightedText
-                  className={styles.branchFilterLabel}
+                  className={clsx(styles.branchFilterLabel, r.missing && styles.branchFilterStruck)}
                   text={r.label}
                   indices={r.matches}
                   tone="accent"

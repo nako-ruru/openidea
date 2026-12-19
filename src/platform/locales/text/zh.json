@@ -5559,6 +5559,7 @@
   "Install Go: https://go.dev/dl/": "请安装 Go: https://go.dev/dl/",
   "Install IDE Copy": "安装到 IDE",
   "Install ILSpy": "安装 ILSpy",
+  "Ignored branches not found in this project": "已忽略本项目中不存在的分支",
   "Install Language Server / Debugger": "安装语言服务器/调试器",
   "Install Latest": "安装最新版本",
   "Install MCP Server — {name}": "安装 MCP 服务器 — {name}",

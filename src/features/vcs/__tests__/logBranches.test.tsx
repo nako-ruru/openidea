@@ -877,6 +877,19 @@ describe("Git Log branches pane with several repositories", () => {
     }
   });
 
+  it("skips a branch no repository of the project has and reports it as stale", async () => {
+    // A deleted branch in the filter must not fail the query (OR semantics: it contributes
+    // nothing); it is reported so the UI can strike it through instead of blanking the Log.
+    useGitLog.setState({ filters: { ...emptyFilters(), branches: ["main", "ghost"] } });
+    render(<FilterBar />);
+    act(() => setLogBranches(["main", "ghost"]));
+    await waitFor(() => expect(vcsLog).toHaveBeenCalled());
+    for (const [, query] of vcsLog.mock.calls) {
+      expect(query.branches).toEqual(["main"]);
+    }
+    expect(useGitLog.getState().staleBranches).toEqual(["ghost"]);
+  });
+
   it("keeps the Paths filter when activating and clearing a repository branch", async () => {
     useGitLog.setState({ filters: { ...emptyFilters(), paths: ["/p/a/src", "/p/b/test"] } });
     render(

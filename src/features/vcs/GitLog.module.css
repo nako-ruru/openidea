@@ -881,6 +881,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A selected branch no repository of the project has any more. */
+.branchFilterStruck {
+  text-decoration: line-through;
+}
 .branchFilterCheck {
   flex: none;
   color: var(--accent);

@@ -239,6 +239,7 @@ export function CommitList({ fileHistory = false }: { fileHistory?: boolean }) {
   const loading = useGitLog((s) => s.loading);
   const done = useGitLog((s) => s.done);
   const error = useGitLog((s) => s.error);
+  const staleBranches = useGitLog((s) => s.staleBranches);
   const selected = useGitLog((s) => s.selected);
   const selectedSet = useMemo(() => new Set(selection), [selection]);
   const revealTick = useGitLog((s) => s.revealTick);
@@ -426,7 +427,20 @@ export function CommitList({ fileHistory = false }: { fileHistory?: boolean }) {
     }
   };
 
-  if (error && !commits.length) return <div className={styles.message}>{error}</div>;
+  const staleWarning =
+    staleBranches.length > 0 ? (
+      <div role="status" className={styles.message}>
+        {tx("Ignored branches not found in this project")}: {staleBranches.join(", ")}
+      </div>
+    ) : null;
+
+  if (error && !commits.length)
+    return (
+      <div>
+        <div className={styles.message}>{error}</div>
+        {staleWarning}
+      </div>
+    );
 
   const fragment = (from: string, target: string, expand: boolean) => {
     if (from === target && (expandedMerges.has("*") ? !expandedMerges.has(from) : expandedMerges.has(from))) {
@@ -577,6 +591,7 @@ export function CommitList({ fileHistory = false }: { fileHistory?: boolean }) {
           {error}
         </div>
       )}
+      {staleWarning}
       <Scrollbar target={scrollRef} contentHeight={virtualizer.getTotalSize()} />
       <div
         ref={scrollRef}
