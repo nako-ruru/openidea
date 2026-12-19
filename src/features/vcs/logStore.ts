@@ -1069,21 +1069,21 @@ async function verifyStaleBranches(
       // A name another repository of the project owns is not stale: it is out of this log's scope.
       const others = projectRoots.filter((r) => !scopeRoots.includes(r));
       const otherReads = await Promise.all(
-        others.map(async (root): Promise<readonly [string, string[]] | null> => {
+        others.map(async (root): Promise<{ root: string; branches: string[]; tags: string[] } | null> => {
           try {
-            return [root, [(await branchLines(root)).map((b) => b.name), await tagLines(root)]] as const;
+            return { root, branches: (await branchLines(root)).map((b) => b.name), tags: await tagLines(root) };
           } catch {
             return null;
           }
         }),
       );
-      for (const entry of otherReads) {
-        if (!entry) {
+      for (const read of otherReads) {
+        if (!read) {
           complete = false;
           continue;
         }
-        absorb(entry[1][0]);
-        absorb(entry[1][1]);
+        absorb(read.branches);
+        absorb(read.tags);
       }
     }
   }
