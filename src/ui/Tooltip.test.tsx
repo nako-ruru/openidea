@@ -65,6 +65,44 @@ describe("TooltipHost", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
+  it("stays while the pointer crawls through the gap between the anchor and the bubble", () => {
+    render(
+      <>
+        <TooltipHost />
+        <button type="button" {...tooltipAttrs("Project")}>
+          Project
+        </button>
+      </>,
+    );
+    const button = screen.getByRole("button", { name: "Project" });
+    fireEvent.pointerOver(button);
+    act(() => {
+      vi.advanceTimersByTime(TOOLTIP_DELAY);
+    });
+    const tooltip = screen.getByRole("tooltip");
+    // The bubble hangs 6px under the anchor; give it a box so the gap around it has coordinates.
+    vi.spyOn(tooltip, "getBoundingClientRect").mockReturnValue({
+      left: 100,
+      top: 106,
+      right: 180,
+      bottom: 130,
+      width: 80,
+      height: 24,
+      x: 100,
+      y: 106,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    // Just above the bubble: the offset gap the pointer crosses to reach it, reporting a target
+    // outside the anchor while neither the anchor nor the bubble has been left.
+    fireEvent.pointerOut(button, { relatedTarget: document.body, clientX: 140, clientY: 103 });
+    expect(screen.getByRole("tooltip")).toBeInTheDocument();
+
+    // Well clear of the bubble: the hover really ended.
+    fireEvent.pointerOut(button, { relatedTarget: document.body, clientX: 400, clientY: 400 });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
   it.each(["left", "right", undefined, "invalid"])("keeps dismissal behavior for %s tooltips", (stripe) => {
     render(
       <>

@@ -17,6 +17,8 @@ import { tx } from "@/platform/i18n";
 
 export const TOOLTIP_DELAY = 600;
 const WARM_MS = 400;
+/** Room around the bubble a pointer may cross without the hover counting as left: the offset gap. */
+const BUBBLE_GAP = 8;
 
 /** `verbatim`: `text` is shown as written (already translated, or a plugin's own text). */
 export function tooltipAttrs(text: string | undefined, shortcut?: string, verbatim?: boolean): Record<string, string> {
@@ -157,11 +159,27 @@ export function TooltipHost() {
       anchorRef.current = el;
     };
 
+    // The bubble hangs `offset(6)` below its anchor and never takes the pointer, so a pointer that
+    // crawls from the anchor towards it reports a target outside the anchor while it is still in
+    // that gap. Judge by where the pointer is instead: inside the bubble, or beside it.
+    const inBubbleGap = (e: PointerEvent): boolean => {
+      const r = tipRef.current?.getBoundingClientRect();
+      // An unmeasured bubble (before layout, or where there is no layout) says nothing about a gap.
+      if (!r || (!r.width && !r.height)) return false;
+      return (
+        e.clientX >= r.left - BUBBLE_GAP &&
+        e.clientX <= r.right + BUBBLE_GAP &&
+        e.clientY >= r.top - BUBBLE_GAP &&
+        e.clientY <= r.bottom + BUBBLE_GAP
+      );
+    };
+
     const onOut = (e: PointerEvent) => {
       const el = anchorRef.current;
       if (!el) return;
       const to = e.relatedTarget as Node | null;
       if (to && el.contains(to)) return;
+      if (inBubbleGap(e)) return;
       hide();
     };
 
