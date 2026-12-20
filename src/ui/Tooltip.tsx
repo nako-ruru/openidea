@@ -159,18 +159,20 @@ export function TooltipHost() {
       anchorRef.current = el;
     };
 
-    // The bubble hangs `offset(6)` below its anchor and never takes the pointer, so a pointer that
-    // crawls from the anchor towards it reports a target outside the anchor while it is still in
-    // that gap. Judge by where the pointer is instead: inside the bubble, or beside it.
+    // The bubble hangs `offset(6)` away from its anchor and never takes the pointer, so a pointer
+    // that crawls from the anchor towards it crosses everything in between and reports a target
+    // outside the anchor the moment it leaves. Judge by where the pointer is instead: anywhere in
+    // the stretch the anchor and the bubble together cover, the hover has not ended.
     const inBubbleGap = (e: PointerEvent): boolean => {
-      const r = tipRef.current?.getBoundingClientRect();
+      const anchor = anchorRef.current?.getBoundingClientRect();
+      const bubble = tipRef.current?.getBoundingClientRect();
       // An unmeasured bubble (before layout, or where there is no layout) says nothing about a gap.
-      if (!r || (!r.width && !r.height)) return false;
+      if (!anchor || !bubble || (!bubble.width && !bubble.height)) return false;
       return (
-        e.clientX >= r.left - BUBBLE_GAP &&
-        e.clientX <= r.right + BUBBLE_GAP &&
-        e.clientY >= r.top - BUBBLE_GAP &&
-        e.clientY <= r.bottom + BUBBLE_GAP
+        e.clientX >= Math.min(anchor.left, bubble.left) - BUBBLE_GAP &&
+        e.clientX <= Math.max(anchor.right, bubble.right) + BUBBLE_GAP &&
+        e.clientY >= Math.min(anchor.top, bubble.top) - BUBBLE_GAP &&
+        e.clientY <= Math.max(anchor.bottom, bubble.bottom) + BUBBLE_GAP
       );
     };
 

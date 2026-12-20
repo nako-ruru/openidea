@@ -80,25 +80,37 @@ describe("TooltipHost", () => {
       vi.advanceTimersByTime(TOOLTIP_DELAY);
     });
     const tooltip = screen.getByRole("tooltip");
-    // The bubble hangs 6px under the anchor; give it a box so the gap around it has coordinates.
+    // Real layout: the anchor sits above, the bubble hangs `offset(6)` under it. Give both a box so
+    // the stretch between them has coordinates to judge by.
+    vi.spyOn(button, "getBoundingClientRect").mockReturnValue({
+      left: 100,
+      top: 60,
+      right: 180,
+      bottom: 82,
+      width: 80,
+      height: 22,
+      x: 100,
+      y: 60,
+      toJSON: () => ({}),
+    } as DOMRect);
     vi.spyOn(tooltip, "getBoundingClientRect").mockReturnValue({
       left: 100,
-      top: 106,
+      top: 88,
       right: 180,
-      bottom: 130,
+      bottom: 112,
       width: 80,
       height: 24,
       x: 100,
-      y: 106,
+      y: 88,
       toJSON: () => ({}),
     } as DOMRect);
 
-    // Just above the bubble: the offset gap the pointer crosses to reach it, reporting a target
-    // outside the anchor while neither the anchor nor the bubble has been left.
-    fireEvent.pointerOut(button, { relatedTarget: document.body, clientX: 140, clientY: 103 });
+    // In the 6px gap between the anchor's bottom edge (82) and the bubble's top edge (88): the
+    // pointer reports a target outside the anchor while neither has been left.
+    fireEvent.pointerOut(button, { relatedTarget: document.body, clientX: 140, clientY: 85 });
     expect(screen.getByRole("tooltip")).toBeInTheDocument();
 
-    // Well clear of the bubble: the hover really ended.
+    // Well clear of both: the hover really ended.
     fireEvent.pointerOut(button, { relatedTarget: document.body, clientX: 400, clientY: 400 });
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
