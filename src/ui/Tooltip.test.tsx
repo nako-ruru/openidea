@@ -115,6 +115,51 @@ describe("TooltipHost", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
+  it("reads the gap from the last pointer position when pointerout carries none", () => {
+    render(
+      <>
+        <TooltipHost />
+        <button type="button" {...tooltipAttrs("Project")}>
+          Project
+        </button>
+      </>,
+    );
+    const button = screen.getByRole("button", { name: "Project" });
+    fireEvent.pointerOver(button);
+    act(() => {
+      vi.advanceTimersByTime(TOOLTIP_DELAY);
+    });
+    const tooltip = screen.getByRole("tooltip");
+    vi.spyOn(button, "getBoundingClientRect").mockReturnValue({
+      left: 100,
+      top: 60,
+      right: 180,
+      bottom: 82,
+      width: 80,
+      height: 22,
+      x: 100,
+      y: 60,
+      toJSON: () => ({}),
+    } as DOMRect);
+    vi.spyOn(tooltip, "getBoundingClientRect").mockReturnValue({
+      left: 100,
+      top: 88,
+      right: 180,
+      bottom: 112,
+      width: 80,
+      height: 24,
+      x: 100,
+      y: 88,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    // The pointer crawls into the gap...
+    fireEvent.pointerMove(button, { clientX: 140, clientY: 85 });
+    // ...and leaves without reporting a position of its own: the last move says where it was.
+    fireEvent.pointerOut(button, { relatedTarget: document.body });
+    expect(screen.getByRole("tooltip")).toBeInTheDocument();
+  });
+
   it.each(["left", "right", undefined, "invalid"])("keeps dismissal behavior for %s tooltips", (stripe) => {
     render(
       <>

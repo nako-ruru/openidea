@@ -112,6 +112,10 @@ export function TooltipHost() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let lastHidden = 0;
     let visible = false;
+    // Where the pointer was last seen. `pointerout` can arrive without a position of its own, and a
+    // judgement made on (0, 0) would always fall outside the anchor and the bubble.
+    let seenX = Number.NaN;
+    let seenY = Number.NaN;
 
     const hide = () => {
       clearTimeout(timer);
@@ -168,12 +172,21 @@ export function TooltipHost() {
       const bubble = tipRef.current?.getBoundingClientRect();
       // An unmeasured bubble (before layout, or where there is no layout) says nothing about a gap.
       if (!anchor || !bubble || (!bubble.width && !bubble.height)) return false;
+      // `pointerout` may carry no position; the last `pointermove` says where the pointer was.
+      const x = e.clientX || seenX;
+      const y = e.clientY || seenY;
+      if (Number.isNaN(x) || Number.isNaN(y)) return false;
       return (
-        e.clientX >= Math.min(anchor.left, bubble.left) - BUBBLE_GAP &&
-        e.clientX <= Math.max(anchor.right, bubble.right) + BUBBLE_GAP &&
-        e.clientY >= Math.min(anchor.top, bubble.top) - BUBBLE_GAP &&
-        e.clientY <= Math.max(anchor.bottom, bubble.bottom) + BUBBLE_GAP
+        x >= Math.min(anchor.left, bubble.left) - BUBBLE_GAP &&
+        x <= Math.max(anchor.right, bubble.right) + BUBBLE_GAP &&
+        y >= Math.min(anchor.top, bubble.top) - BUBBLE_GAP &&
+        y <= Math.max(anchor.bottom, bubble.bottom) + BUBBLE_GAP
       );
+    };
+
+    const onMove = (e: PointerEvent) => {
+      seenX = e.clientX;
+      seenY = e.clientY;
     };
 
     const onOut = (e: PointerEvent) => {
@@ -186,6 +199,7 @@ export function TooltipHost() {
     };
 
     document.addEventListener("pointerover", onOver);
+    document.addEventListener("pointermove", onMove, { passive: true });
     document.addEventListener("pointerout", onOut);
     document.addEventListener("pointerdown", hide, true);
     document.addEventListener("keydown", hide, true);
@@ -195,6 +209,7 @@ export function TooltipHost() {
     return () => {
       clearTimeout(timer);
       document.removeEventListener("pointerover", onOver);
+      document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerout", onOut);
       document.removeEventListener("pointerdown", hide, true);
       document.removeEventListener("keydown", hide, true);
