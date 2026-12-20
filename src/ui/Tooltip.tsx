@@ -105,6 +105,8 @@ export function TooltipHost() {
   const document = useContext(PopupDocument) ?? globalThis.document;
   const window = document.defaultView!;
   const [shown, setShown] = useState<Shown | null>(null);
+  // TEMPORARY: what the dismissal last saw, drawn on screen instead of stored.
+  const [diag, setDiag] = useState<string | null>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const anchorRef = useRef<HTMLElement | null>(null);
 
@@ -194,33 +196,19 @@ export function TooltipHost() {
       if (!el) return;
       const to = e.relatedTarget as Node | null;
       if (to && el.contains(to)) return;
-      // TEMPORARY diagnosis: record what the dismissal saw, so the gap can be judged from a
-      // recording instead of a pointer held still. Revert once the position is understood.
+      // TEMPORARY diagnosis: show what the dismissal saw, so the gap can be judged from a screen
+      // capture instead of a pointer held still. Revert once the position is understood.
       const a = el.getBoundingClientRect();
       const b = tipRef.current?.getBoundingClientRect();
       const x = e.clientX || seenX;
       const y = e.clientY || seenY;
-      try {
-        localStorage.setItem(
-          "openidea.tmp.tooltipDiag",
-          JSON.stringify({
-            at: Date.now(),
-            outX: e.clientX,
-            outY: e.clientY,
-            seenX,
-            seenY,
-            x,
-            y,
-            anchor: [a.left, a.top, a.width, a.height],
-            bubble: b ? [b.left, b.top, b.width, b.height] : null,
-            related: to ? `${to.nodeName}.${(to as HTMLElement).className || ""}` : null,
-            kept: inBubbleGap(e),
-          }),
-        );
-      } catch {
-        /* Storage unavailable: the diagnosis is lost, nothing else is. */
-      }
-      if (inBubbleGap(e)) return;
+      const kept = inBubbleGap(e);
+      setDiag(
+        `out=${e.clientX},${e.clientY} seen=${seenX},${seenY} use=${x},${y} | anchor=[${a.left},${a.top} ${a.width}x${a.height}] | bubble=${
+          b ? `[${b.left},${b.top} ${b.width}x${b.height}]` : "none"
+        } | rel=${to ? to.nodeName : "null"} kept=${kept}`,
+      );
+      if (kept) return;
       hide();
     };
 
@@ -268,19 +256,41 @@ export function TooltipHost() {
     };
   }, [shown]);
 
-  if (!shown) return null;
-  return createPortal(
-    <div
-      ref={tipRef}
-      role="tooltip"
-      className={clsx(styles.tooltip, shown.note && styles.withNote, shown.stripe && styles.stripe)}
-      data-placed={shown.placed || undefined}
-      style={{ left: shown.x, top: shown.y }}
-    >
-      <span className={styles.text}>{shown.text}</span>
-      {shown.note && <span className={styles.note}>{shown.note}</span>}
-      {shown.shortcut && <span className={styles.shortcut}>{shown.shortcut}</span>}
-    </div>,
-    document.body,
+  return (
+    <>
+      {diag && (
+        <div
+          style={{
+            position: "fixed",
+            left: 0,
+            bottom: 0,
+            zIndex: 2147483647,
+            background: "#000",
+            color: "#0f0",
+            font: "12px/1.4 monospace",
+            padding: "4px 8px",
+            whiteSpace: "pre",
+            pointerEvents: "none",
+          }}
+        >
+          {diag}
+        </div>
+      )}
+      {shown &&
+        createPortal(
+          <div
+            ref={tipRef}
+            role="tooltip"
+            className={clsx(styles.tooltip, shown.note && styles.withNote, shown.stripe && styles.stripe)}
+            data-placed={shown.placed || undefined}
+            style={{ left: shown.x, top: shown.y }}
+          >
+            <span className={styles.text}>{shown.text}</span>
+            {shown.note && <span className={styles.note}>{shown.note}</span>}
+            {shown.shortcut && <span className={styles.shortcut}>{shown.shortcut}</span>}
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }
