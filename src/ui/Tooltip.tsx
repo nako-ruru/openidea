@@ -194,6 +194,32 @@ export function TooltipHost() {
       if (!el) return;
       const to = e.relatedTarget as Node | null;
       if (to && el.contains(to)) return;
+      // TEMPORARY diagnosis: record what the dismissal saw, so the gap can be judged from a
+      // recording instead of a pointer held still. Revert once the position is understood.
+      const a = el.getBoundingClientRect();
+      const b = tipRef.current?.getBoundingClientRect();
+      const x = e.clientX || seenX;
+      const y = e.clientY || seenY;
+      try {
+        localStorage.setItem(
+          "openidea.tmp.tooltipDiag",
+          JSON.stringify({
+            at: Date.now(),
+            outX: e.clientX,
+            outY: e.clientY,
+            seenX,
+            seenY,
+            x,
+            y,
+            anchor: [a.left, a.top, a.width, a.height],
+            bubble: b ? [b.left, b.top, b.width, b.height] : null,
+            related: to ? `${to.nodeName}.${(to as HTMLElement).className || ""}` : null,
+            kept: inBubbleGap(e),
+          }),
+        );
+      } catch {
+        /* Storage unavailable: the diagnosis is lost, nothing else is. */
+      }
       if (inBubbleGap(e)) return;
       hide();
     };
