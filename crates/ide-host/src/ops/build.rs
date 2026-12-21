@@ -1093,6 +1093,12 @@ pub async fn build_sync(
         {
             bridge.configure_maven(offline, bridge_profiles.clone());
         }
+        if tool == BuildTool::Gradle
+            && !model.gradle.is_empty()
+            && let Some(bridge) = &project.kotlin_bridge
+        {
+            bridge.schedule();
+        }
         if tool == BuildTool::Maven && model.maven.is_some() {
             // Sources a generator wrote since the language server last heard of them.
             let (lsp, root) = (project.lsp.clone(), project.root.clone());

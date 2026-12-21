@@ -47,6 +47,131 @@ pub struct ProjectLibraries {
     pub libraries: Vec<Library>,
 }
 
+const GRADLE_INIT_SCRIPT: &str = include_str!("kotlin-bridge.gradle");
+const GRADLE_MARKER: &str = "@openidea-kotlin-bridge\t";
+
+#[derive(Deserialize)]
+struct GradleBridgeProject {
+    #[serde(rename = "projectUri")]
+    project_uri: String,
+    #[serde(default)]
+    main: Vec<String>,
+    #[serde(default)]
+    test: Vec<String>,
+}
+
+/// Whether any linked Gradle project has Kotlin sources the bridge should compile.
+pub fn gradle_has_kotlin(root: &Path, model: &BuildModel) -> bool {
+    model.gradle.iter().any(|gradle| {
+        gradle
+            .projects
+            .iter()
+            .any(|project| !is_build_src(project) && has_kotlin_sources(&root.join(&project.dir)))
+    })
+}
+
+fn is_build_src(project: &crate::GradleProject) -> bool {
+    project.build.as_deref().is_some_and(|build| build.ends_with(":buildSrc"))
+        || project.path == ":buildSrc"
+        || project.path.starts_with(":buildSrc:")
+}
+
+/// Builds the Kotlin outputs of `model`'s Gradle projects in place; the returned libraries
+/// point at Gradle's own class output directories.
+pub fn build_gradle(
+    root: &Path,
+    model: &BuildModel,
+    staging: &Path,
+    variants: &BTreeMap<String, String>,
+    cancel: &CancellationToken,
+    on_progress: &(dyn Fn(&str, Option<f32>) + Sync),
+) -> IdeResult<Outcome> {
+    std::fs::create_dir_all(staging)?;
+    let mut projects = Vec::new();
+    let mut messages = Vec::new();
+    let mut failed = false;
+    for (index, gradle) in model.gradle.iter().enumerate() {
+        if !gradle
+            .projects
+            .iter()
+            .any(|project| !is_build_src(project) && has_kotlin_sources(&root.join(&project.dir)))
+        {
+            continue;
+        }
+        let build_dir = root.join(&gradle.dir);
+        let script = staging.join(format!("kotlin-bridge-{index}.gradle"));
+        std::fs::write(&script, GRADLE_INIT_SCRIPT)?;
+        let mut env = gradle.env.clone();
+        env.insert(
+            "OPENIDEA_KOTLIN_BRIDGE_VARIANTS".into(),
+            serde_json::to_string(variants).map_err(|e| IdeError::internal(e.to_string()))?,
+        );
+        let mut args: Vec<String> =
+            vec!["--console=plain".into(), "-Dorg.gradle.configuration-cache=false".into()];
+        args.extend(crate::gradle::no_isolated_projects(&build_dir, &gradle.env));
+        args.push("--init-script".into());
+        args.push(script.to_string_lossy().into_owned());
+        for project in &gradle.projects {
+            if is_build_src(project) {
+                continue;
+            }
+            args.push(if project.path == ":" {
+                ":openideaKotlinBridge".into()
+            } else {
+                format!("{}:openideaKotlinBridge", project.path)
+            });
+        }
+        let step = crate::compile::gradle_script_step(&gradle.command, args, build_dir, env);
+        let plan = crate::compile::BuildPlan {
+            system: crate::compile::BuildSystem::Gradle,
+            title: "Kotlin bridge".into(),
+            steps: vec![step],
+        };
+        let output = std::sync::Mutex::new(String::new());
+        let result = crate::compile::run(root, &plan, cancel, &|event| match event {
+            BuildEvent::Output { text, .. } => {
+                if let Ok(mut buffer) = output.lock() {
+                    buffer.push_str(&text);
+                }
+            }
+            BuildEvent::Progress { message, fraction } => on_progress(&message, fraction),
+            _ => {}
+        })?;
+        messages.extend(result.messages);
+        if !result.success {
+            failed = true;
+            continue;
+        }
+        let Ok(lines) = output.into_inner() else { continue };
+        let mut found = Vec::new();
+        for line in lines.lines() {
+            let Some(json) = line.trim().strip_prefix(GRADLE_MARKER) else { continue };
+            let Ok(project) = serde_json::from_str::<GradleBridgeProject>(json) else { continue };
+            let mut libraries = Vec::new();
+            for (dirs, test) in [(&project.main, false), (&project.test, true)] {
+                for dir in dirs {
+                    let path = PathBuf::from(dir);
+                    if path.is_dir() && !libraries.iter().any(|l: &Library| l.path == path && l.test == test) {
+                        libraries.push(Library { path, test });
+                    }
+                }
+            }
+            if !libraries.is_empty() {
+                found.push(ProjectLibraries { project_uri: project.project_uri, libraries });
+            }
+        }
+        found.sort_by(|a, b| a.project_uri.cmp(&b.project_uri));
+        projects.extend(found);
+    }
+    projects.sort_by(|a, b| a.project_uri.cmp(&b.project_uri));
+    Ok(Outcome {
+        projects: if failed { Vec::new() } else { projects },
+        messages,
+        success: !failed,
+        failed_pom: None,
+    })
+}
+
 pub struct Outcome {
     pub projects: Vec<ProjectLibraries>,
     pub messages: Vec<BuildMessage>,

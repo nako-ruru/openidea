@@ -5,6 +5,7 @@ use ide_core::event::NotifyLevel;
 use ide_core::{
     CancellationToken, Diagnostic, IdeError, IdeEvent, IdeResult, Pos, Range, Severity, SharedSink, TaskId,
 };
+use ide_lsp::java_project::{JavaKotlinLibrary, JavaKotlinProject};
 use ide_lsp::LspManager;
 use ide_workspace::SettingsStore;
 use ide_workspace::documents::DocumentObserver;
@@ -42,6 +43,12 @@ impl Revision {
     fn current(&self, generation: u64) -> bool {
         self.generation == generation && !self.cancel.is_cancelled()
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JavaServer {
+    Jdtls,
+    JavaAnalyzer,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -144,15 +151,16 @@ impl KotlinBridge {
         self.revision.lock().cancel.cancel();
     }
 
-    /// Hands `projects` to jdtls once it imported the project, again after a pause when it
-    /// timed out, refused or went away. A jdtls that was stopped is not started again.
+    /// Hands `projects` to the Java server once it imported the project, again after a pause
+    /// when it timed out, refused or went away. A server that was stopped is not started again.
     async fn replace(&self, projects: &[ProjectLibraries], cancel: &CancellationToken) -> IdeResult<()> {
         let deadline = tokio::time::Instant::now() + IMPORT_WAIT;
         let mut delays = RETRY_DELAYS.iter();
         loop {
+            let server = self.java_server();
             let Err(error) = self.try_replace(projects, deadline, cancel).await else { return Ok(()) };
             let Some(delay) = delays.next() else { return Err(error) };
-            if cancel.is_cancelled() || self.lsp.jdtls_stopped(&self.root) {
+            if cancel.is_cancelled() || self.server_unavailable(server) {
                 return Err(error);
             }
             tracing::info!("Kotlin libraries: {error}; trying again in {} s", delay.as_secs());
@@ -161,7 +169,7 @@ impl KotlinBridge {
                 _ = cancel.cancelled() => return Err(IdeError::cancelled()),
                 _ = tokio::time::sleep(*delay) => {}
             }
-            if self.lsp.jdtls_stopped(&self.root) {
+            if self.server_unavailable(self.java_server()) {
                 return Err(error);
             }
         }
@@ -169,12 +177,32 @@ impl KotlinBridge {
 
     /// [`replace`](Self::replace), with a background task while it waits for the import.
     async fn publish(&self, projects: &[ProjectLibraries], cancel: &CancellationToken) -> IdeResult<()> {
-        let _waiting = (!self.lsp.jdtls_imported(&self.root)).then(|| {
+        let _waiting = (self.java_server() == Some(JavaServer::Jdtls)
+            && !self.lsp.jdtls_imported(&self.root))
+        .then(|| {
             let task = BuildTask::start(self.sink.clone(), cancel);
             task.emit(Some("Waiting for jdtls to import the project".into()), None, false);
             task
         });
         self.replace(projects, cancel).await
+    }
+
+    fn java_server(&self) -> Option<JavaServer> {
+        if self.lsp.jdtls_serves(&self.root) {
+            Some(JavaServer::Jdtls)
+        } else if self.lsp.java_analyzer_serves(&self.root) {
+            Some(JavaServer::JavaAnalyzer)
+        } else {
+            None
+        }
+    }
+
+    fn server_unavailable(&self, server: Option<JavaServer>) -> bool {
+        match server {
+            Some(JavaServer::Jdtls) => self.lsp.jdtls_stopped(&self.root),
+            Some(JavaServer::JavaAnalyzer) => !self.lsp.java_analyzer_serves(&self.root),
+            None => true,
+        }
     }
 
     async fn try_replace(
@@ -183,13 +211,32 @@ impl KotlinBridge {
         deadline: tokio::time::Instant,
         cancel: &CancellationToken,
     ) -> IdeResult<()> {
-        let snapshot = serde_json::to_value(projects).map_err(|e| IdeError::internal(e.to_string()))?;
-        self.lsp.wait_jdtls_imported(&self.root, deadline, cancel).await?;
-        let response = self.lsp.jdtls_command_cancellable(&self.root, COMMAND, vec![snapshot], cancel).await?;
-        if response.as_u64().is_none() {
-            return Err(IdeError::unavailable("Kotlin bridge command did not acknowledge its library snapshot"));
+        match self.java_server() {
+            None => Err(IdeError::unavailable("no Java language server serves the project")),
+            Some(JavaServer::Jdtls) => {
+                let snapshot = serde_json::to_value(projects).map_err(|e| IdeError::internal(e.to_string()))?;
+                self.lsp.wait_jdtls_imported(&self.root, deadline, cancel).await?;
+                let response = self.lsp.jdtls_command_cancellable(&self.root, COMMAND, vec![snapshot], cancel).await?;
+                if response.as_u64().is_none() {
+                    return Err(IdeError::unavailable("Kotlin bridge command did not acknowledge its library snapshot"));
+                }
+                Ok(())
+            }
+            Some(JavaServer::JavaAnalyzer) => {
+                let projects = projects
+                    .iter()
+                    .map(|project| JavaKotlinProject {
+                        uri: project.project_uri.clone(),
+                        libraries: project
+                            .libraries
+                            .iter()
+                            .map(|library| JavaKotlinLibrary { path: library.path.clone(), test: library.test })
+                            .collect(),
+                    })
+                    .collect();
+                self.lsp.publish_java_kotlin_libraries(&self.root, projects, cancel).await
+            }
         }
-        Ok(())
     }
 
     async fn run(self: Arc<Self>) {
@@ -213,33 +260,46 @@ impl KotlinBridge {
             if !debounce(&cancel, &self.lifetime).await {
                 continue;
             }
+            let jdtls = self.lsp.jdtls_serves(&self.root);
+            let analyzer = self.lsp.java_analyzer_serves(&self.root);
+            if !jdtls && !analyzer {
+                self.clear_diagnostics(&mut diagnostics);
+                last_failure.clear();
+                continue;
+            }
             let root = self.root.clone();
             let cache = self.cache.clone();
             let settings = self.settings.effective();
             let workspace = tokio::task::spawn_blocking(move || {
                 let model = crate::ops::build::load(&root, &cache, &settings);
-                let poms = kotlin_bridge::reactor_poms(&root, &model).collect::<Vec<_>>();
-                (model, poms)
+                // The Maven bridge only extends jdtls (`openidea.kotlin.replace`). Gradle
+                // Kotlin outputs go to whichever Java server serves the project.
+                let poms = if jdtls {
+                    kotlin_bridge::reactor_poms(&root, &model).collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                };
+                let gradle = kotlin_bridge::gradle_has_kotlin(&root, &model);
+                let mut variants = settings.languages.android.build_variants.clone();
+                if gradle {
+                    for module in ide_build::android_modules(&root, &cache, &settings) {
+                        if !module.selected.is_empty() {
+                            variants.insert(module.path, module.selected);
+                        }
+                    }
+                }
+                (model, poms, gradle, variants)
             })
             .await;
-            let Ok((mut model, poms)) = workspace else { continue };
+            let Ok((mut model, poms, gradle, variants)) = workspace else { continue };
             if !self.revision.lock().current(generation) {
                 continue;
             }
-            // The bridge only extends jdtls (`openidea.kotlin.replace`), which as a `fallback`
-            // server is absent while java-analyzer or another server owns Java: staying silent
-            // keeps that default setup free of a failure on a reactor POM (#11366).
-            if !self.lsp.jdtls_serves(&self.root) {
+            if poms.is_empty() && !gradle {
                 self.clear_diagnostics(&mut diagnostics);
                 last_failure.clear();
-                continue;
-            }
-            if poms.is_empty() {
-                self.clear_diagnostics(&mut diagnostics);
-                last_failure.clear();
-                if self.cache.join("kotlin-bridge").exists()
-                    && let Err(error) = self.replace(&[], &cancel).await
-                {
+                let withdraw = if jdtls { self.cache.join("kotlin-bridge").exists() } else { true };
+                if withdraw && let Err(error) = self.replace(&[], &cancel).await {
                     if !cancel.is_cancelled() {
                         tracing::warn!("Kotlin library withdrawal: {error}");
                     }
@@ -262,14 +322,19 @@ impl KotlinBridge {
                     }
                 }
             }
-            let Some(bundle) = self.bundle.clone() else {
-                self.failure(
-                    "Kotlin bridge bundle is unavailable".into(),
-                    fallback_pom(),
-                    &mut diagnostics,
-                    &mut last_failure,
-                );
-                continue;
+            let bundle = if poms.is_empty() {
+                None
+            } else {
+                let Some(bundle) = self.bundle.clone() else {
+                    self.failure(
+                        "Kotlin bridge bundle is unavailable".into(),
+                        fallback_pom(),
+                        &mut diagnostics,
+                        &mut last_failure,
+                    );
+                    continue;
+                };
+                Some(bundle)
             };
             // Clear entries persisted by an earlier incarnation only before our first build.
             if !initialized {
@@ -285,12 +350,36 @@ impl KotlinBridge {
             let staging = directory.clone();
             let root = self.root.clone();
             let token = cancel.clone();
-            // The build runs Maven over the Kotlin modules, which can take a minute: it shows in
-            // the status bar and can be stopped there (the next saved change builds again).
+            let has_maven = !poms.is_empty();
+            // The build runs Maven or Gradle over the Kotlin modules, which can take a minute:
+            // it shows in the status bar and can be stopped there (the next saved change builds again).
             let task = BuildTask::start(self.sink.clone(), &cancel);
             let progress = task.reporter();
             let result = tokio::task::spawn_blocking(move || {
-                kotlin_bridge::build(&root, &model, &bundle, &staging, &token, &progress)
+                let mut outcome = Outcome {
+                    projects: Vec::new(),
+                    messages: Vec::new(),
+                    success: true,
+                    failed_pom: None,
+                };
+                if has_maven {
+                    let bundle = bundle.expect("checked above");
+                    let maven = kotlin_bridge::build(&root, &model, &bundle, &staging, &token, &progress)?;
+                    outcome.projects.extend(maven.projects);
+                    outcome.messages.extend(maven.messages);
+                    outcome.success &= maven.success;
+                    outcome.failed_pom = maven.failed_pom;
+                }
+                if gradle {
+                    let gradle = kotlin_bridge::build_gradle(&root, &model, &staging, &variants, &token, &progress)?;
+                    outcome.projects.extend(gradle.projects);
+                    outcome.messages.extend(gradle.messages);
+                    outcome.success &= gradle.success;
+                    if outcome.failed_pom.is_none() {
+                        outcome.failed_pom = gradle.failed_pom;
+                    }
+                }
+                Ok::<_, IdeError>(outcome)
             })
             .await;
             drop(task);
@@ -450,8 +539,24 @@ fn failed_build(outcome: &Outcome) -> (String, bool) {
 
 fn relevant_change(root: &Path, path: &Path, excluded: &dyn Fn(&Path) -> bool) -> bool {
     let input = path.extension().is_some_and(|e| e == "kt")
-        || path.file_name().is_some_and(|n| n == "pom.xml" || n == "mvnw" || n == "mvnw.cmd")
-        || path.components().any(|c| c.as_os_str() == ".mvn");
+        || path.file_name().is_some_and(|n| {
+            matches!(
+                n.to_str(),
+                Some(
+                    "pom.xml"
+                        | "mvnw"
+                        | "mvnw.cmd"
+                        | "build.gradle"
+                        | "build.gradle.kts"
+                        | "settings.gradle"
+                        | "settings.gradle.kts"
+                        | "gradle.properties"
+                        | "libs.versions.toml"
+                )
+            )
+        })
+        || path.components().any(|c| c.as_os_str() == ".mvn")
+        || path.ends_with("gradle/wrapper/gradle-wrapper.properties");
     let Ok(relative) = path.strip_prefix(root) else {
         // Content roots outside the project only contribute Kotlin sources.
         return path.extension().is_some_and(|e| e == "kt");
@@ -473,10 +578,14 @@ fn relevant_change(root: &Path, path: &Path, excluded: &dyn Fn(&Path) -> bool) -
     if path.extension().is_some() {
         return false;
     }
-    // Works for deleted directories too; the module POM remains on disk.
+    // Works for deleted directories too; the module build file remains on disk.
     path.ancestors().take_while(|ancestor| ancestor.starts_with(root)).any(|ancestor| {
         ancestor.file_name().is_some_and(|name| name == "src")
-            && ancestor.parent().is_some_and(|module| module.join("pom.xml").is_file())
+            && ancestor.parent().is_some_and(|module| {
+                ["pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"]
+                    .iter()
+                    .any(|marker| module.join(marker).is_file())
+            })
     })
 }
 

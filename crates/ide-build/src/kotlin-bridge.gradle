@@ -1,0 +1,141 @@
+// OpenIDEA Gradle Kotlin bridge: runs the selected Kotlin compile tasks and prints
+// one `@openidea-kotlin-bridge\t{json}` line per project with its class output folders.
+import groovy.json.JsonOutput
+import org.gradle.api.DefaultTask
+import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.TaskAction
+
+abstract class OpenideaKotlinBridgeTask extends DefaultTask {
+    @Input
+    abstract Property<String> getProjectUri()
+
+    @Input
+    abstract ListProperty<String> getMainDirs()
+
+    @Input
+    abstract ListProperty<String> getTestDirs()
+
+    @TaskAction
+    void export() {
+        def main = mainDirs.getOrElse([]).unique()
+        def test = testDirs.getOrElse([]).unique()
+        if (main.isEmpty() && test.isEmpty()) return
+        println '@openidea-kotlin-bridge\t' + JsonOutput.toJson([
+            projectUri: projectUri.get(),
+            main: main,
+            test: test,
+        ])
+    }
+}
+
+def variants = [:]
+def rawVariants = System.getenv('OPENIDEA_KOTLIN_BRIDGE_VARIANTS')
+if (rawVariants) {
+    try {
+        variants = new groovy.json.JsonSlurper().parseText(rawVariants)
+    } catch (Throwable ignored) {}
+}
+
+def identity = { Project p ->
+    try { p.identityPath.toString() } catch (ignored) { p.path }
+}
+
+def cap = { String s ->
+    (s == null || s.isEmpty()) ? '' : (s.substring(0, 1).toUpperCase(Locale.ROOT) + s.substring(1))
+}
+
+def isKotlinCompile = { Task task ->
+    if (!task.name.startsWith('compile')) return false
+    try {
+        if (task.class.name.toLowerCase(Locale.ROOT).contains('kotlincompile')) return true
+    } catch (Throwable ignored) {}
+    return false
+}
+
+gradle.beforeProject { Project p ->
+    def bridge = p.tasks.register('openideaKotlinBridge', OpenideaKotlinBridgeTask) { OpenideaKotlinBridgeTask t ->
+        t.group = 'openidea'
+        t.description = 'Compiles Kotlin outputs for the Java language server.'
+        t.projectUri.set(p.projectDir.toURI().toString())
+        t.mainDirs.convention([])
+        t.testDirs.convention([])
+        t.outputs.upToDateWhen { false }
+    }
+    def wired = new LinkedHashSet<String>()
+    def chosenVariant = variants[identity(p)] ?: variants[p.path]
+
+    def isAndroidProject = { ->
+        try { p.extensions.findByName('android') != null } catch (Throwable ignored) { false }
+    }
+
+    def addClassDir = { compileTask, target ->
+        try {
+            if (compileTask.hasProperty('destinationDirectory')) {
+                target.add(compileTask.destinationDirectory.map { it.asFile.absolutePath })
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    def wire = { compileTask, test ->
+        if (compileTask == null || !wired.add(compileTask.name)) return
+        bridge.configure { t ->
+            t.dependsOn(compileTask)
+            addClassDir(compileTask, test ? t.testDirs : t.mainDirs)
+        }
+    }
+
+    def wireNamed = { name, test ->
+        def compileTask = null
+        try { compileTask = p.tasks.findByName(name) } catch (Throwable ignored) {}
+        if (compileTask != null) wire(compileTask, test)
+    }
+
+    p.tasks.whenTaskAdded { Task added ->
+        def name = added.name
+        if (isAndroidProject()) {
+            if (chosenVariant != null) {
+                def v = cap(chosenVariant.toString())
+                def mainName = "compile${v}Kotlin".toString()
+                def testNames = ["compile${v}UnitTestKotlin".toString(), "compile${v}AndroidTestKotlin".toString()]
+                if (name == mainName || name == 'compileAndroidMain') wire(added, false)
+                else if (testNames.contains(name)) wire(added, true)
+            } else if (isKotlinCompile(added)) {
+                wire(added, name.toLowerCase(Locale.ROOT).contains('test'))
+            }
+        } else if (name == 'compileKotlin' || name == 'compileKotlinJvm') {
+            wire(added, false)
+        } else if (name == 'compileTestKotlin' || name == 'compileTestKotlinJvm') {
+            wire(added, true)
+        }
+    }
+
+    p.afterEvaluate {
+        try {
+            if (isAndroidProject()) {
+                if (chosenVariant != null) {
+                    def v = cap(chosenVariant.toString())
+                    wireNamed("compile${v}Kotlin".toString(), false)
+                    wireNamed('compileAndroidMain', false)
+                    wireNamed("compile${v}UnitTestKotlin".toString(), true)
+                    wireNamed("compile${v}AndroidTestKotlin".toString(), true)
+                } else {
+                    p.tasks.names.each { String n ->
+                        if (n == 'compileAndroidMain'
+                                || (n.startsWith('compile') && n.endsWith('Kotlin') && !n.toLowerCase(Locale.ROOT).contains('test'))) {
+                            wireNamed(n, false)
+                        } else if (n.startsWith('compile') && n.endsWith('Kotlin') && n.toLowerCase(Locale.ROOT).contains('test')) {
+                            wireNamed(n, true)
+                        }
+                    }
+                }
+            } else {
+                wireNamed('compileKotlin', false)
+                wireNamed('compileKotlinJvm', false)
+                wireNamed('compileTestKotlin', true)
+                wireNamed('compileTestKotlinJvm', true)
+            }
+        } catch (Throwable ignored) {}
+    }
+}

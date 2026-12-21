@@ -443,6 +443,26 @@ fn gradle_steps(root: &Path, model: &BuildModel, kind: BuildKind, module: Option
     Ok(gradle_step(root, g, kind, module))
 }
 
+/// A Gradle command whose output feeds the regular Gradle diagnostics parser (Kotlin bridge).
+pub(crate) fn gradle_script_step(
+    program: &str,
+    args: Vec<String>,
+    cwd: PathBuf,
+    env: BTreeMap<String, String>,
+) -> BuildStep {
+    BuildStep {
+        program: program.to_owned(),
+        args,
+        cwd,
+        env,
+        format: Format::Gradle,
+        mkdirs: Vec::new(),
+        action: None,
+        gradle_build: None,
+        android: None,
+    }
+}
+
 fn gradle_step(root: &Path, g: &crate::GradleModel, kind: BuildKind, module: Option<&Path>) -> Vec<BuildStep> {
     let prefix = module
         .and_then(|m| {

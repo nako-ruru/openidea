@@ -31,6 +31,46 @@ fn java_libraries(cfg: &LanguageServerConfig) -> Option<&Value> {
     cfg.settings.as_ref()?.pointer(LIBRARIES_SETTING)
 }
 
+/// One Kotlin class directory (or jar) the Kotlin bridge exposes to Java sources.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JavaKotlinLibrary {
+    pub path: PathBuf,
+    pub test: bool,
+}
+
+/// One module's Kotlin libraries, keyed by its file URI.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JavaKotlinProject {
+    pub uri: String,
+    pub libraries: Vec<JavaKotlinLibrary>,
+}
+
+struct SnapshotEntry {
+    path: Option<PathBuf>,
+    uri: String,
+    libraries: Vec<Value>,
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    let canonical = |p: &Path| ide_core::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    canonical(a) == canonical(b)
+}
+
+fn push_snapshot_libraries(entries: &mut Vec<SnapshotEntry>, path: Option<PathBuf>, uri: String, libraries: &[Value]) {
+    if let Some(entry) = entries.iter_mut().find(|entry| match (&path, &entry.path) {
+        (Some(a), Some(b)) => same_path(a, b),
+        _ => entry.uri == uri,
+    }) {
+        for library in libraries {
+            if !entry.libraries.contains(library) {
+                entry.libraries.push(library.clone());
+            }
+        }
+    } else {
+        entries.push(SnapshotEntry { path, uri, libraries: libraries.to_vec() });
+    }
+}
+
 fn library_snapshot_fits(roots: usize, libraries: &Value) -> bool {
     const MAX_LIBRARY_BYTES: usize = 16 * 1024 * 1024;
     serde_json::to_vec(libraries).is_ok_and(|list| list.len().saturating_mul(roots) <= MAX_LIBRARY_BYTES)
@@ -233,6 +273,11 @@ impl LspManager {
 
     fn java_analyzer(&self, path: &Path) -> Option<Arc<Server>> {
         self.servers_for(&LanguageId::new("java"), path).into_iter().find(|server| is_java_analyzer(&binary(server)))
+    }
+
+    /// Whether java-analyzer is the Java server serving `path` right now.
+    pub fn java_analyzer_serves(&self, path: &Path) -> bool {
+        self.java_analyzer(path).is_some_and(|server| !server.gave_up())
     }
 
     /// Re-imports projects on java-analyzer even when their build files did not change, as
@@ -447,6 +492,80 @@ impl LspManager {
         self.attached_java_sources.lock().clone()
     }
 
+    /// The full `replaceLibraries` snapshot: Project Structure libraries for the server's roots
+    /// plus the Kotlin bridge's compiled outputs for each module.
+    fn java_library_snapshot(&self, server: &Server, config: &LanguageServerConfig) -> Value {
+        let setting = java_libraries(config);
+        let base: Vec<Value> = setting.and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut entries = Vec::new();
+        if setting.is_some() {
+            let mut roots = self.server_workspace_roots(server);
+            let modules = config.settings.as_ref().and_then(|s| s.pointer(MODULES_SETTING));
+            roots.extend(
+                modules.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(PathBuf::from),
+            );
+            roots.sort();
+            roots.dedup();
+            for root in roots {
+                push_snapshot_libraries(&mut entries, Some(root.clone()), uri::path_to_uri_string(&root), &base);
+            }
+        }
+        let kotlin = self.java_kotlin_libraries.lock().clone();
+        for project in kotlin {
+            let mut libraries: Vec<Value> = project
+                .libraries
+                .iter()
+                .map(|library| json!({ "path": library.path.to_string_lossy().into_owned(), "test": library.test }))
+                .collect();
+            if setting.is_some() {
+                for library in &base {
+                    if !libraries.contains(library) {
+                        libraries.push(library.clone());
+                    }
+                }
+            }
+            let path = uri::uri_to_path(&project.uri);
+            push_snapshot_libraries(&mut entries, path, project.uri, &libraries);
+        }
+        let projects: Vec<Value> = entries
+            .into_iter()
+            .map(|entry| json!({ "uri": entry.uri, "libraries": entry.libraries }))
+            .collect();
+        json!({ "projects": projects })
+    }
+
+    /// Publishes the Kotlin bridge's module libraries to every running java-analyzer serving
+    /// `path`. The snapshot is remembered and replayed when a server starts or restarts.
+    pub async fn publish_java_kotlin_libraries(
+        &self,
+        path: &Path,
+        projects: Vec<JavaKotlinProject>,
+        cancel: &CancellationToken,
+    ) -> IdeResult<()> {
+        *self.java_kotlin_libraries.lock() = projects;
+        let servers: Vec<Arc<Server>> = self
+            .servers_for(&LanguageId::new("java"), path)
+            .into_iter()
+            .filter(|server| is_java_analyzer(&binary(server)) && server.running().is_some())
+            .collect();
+        for server in servers {
+            let Some(run) = server.running() else { continue };
+            let config = server.instance_config();
+            let snapshot = self.java_library_snapshot(&server, &config);
+            let result = run
+                .peer
+                .request::<_, Value>(REPLACE_LIBRARIES, snapshot, Some(cancel.clone()))
+                .await;
+            if let Err(error) = result {
+                if cancel.is_cancelled() {
+                    return Err(IdeError::cancelled());
+                }
+                return Err(crate::rpc_err(&server.name, REPLACE_LIBRARIES, error));
+            }
+        }
+        Ok(())
+    }
+
     /// Sends a java-analyzer the libraries of its configuration when they differ from `previous`
     /// (`None` for a new instance). The request is a full snapshot, so an empty one withdraws them.
     pub(crate) fn send_java_libraries(&self, server: &Server, run: &Running, previous: Option<&LanguageServerConfig>) {
@@ -455,39 +574,24 @@ impl LspManager {
         }
         let config = server.instance_config();
         let libraries = java_libraries(&config);
-        if libraries == previous.and_then(java_libraries) {
+        let has_kotlin = !self.java_kotlin_libraries.lock().is_empty();
+        if libraries == previous.and_then(java_libraries) && !(previous.is_none() && has_kotlin) {
             return;
         }
-        let mut roots = Vec::new();
-        if libraries.is_some() {
-            roots = self.server_workspace_roots(server);
+        if let Some(libraries) = libraries {
+            let mut root_count = self.server_workspace_roots(server).len();
             let modules = config.settings.as_ref().and_then(|s| s.pointer(MODULES_SETTING));
-            roots.extend(
-                modules.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(PathBuf::from),
-            );
-            roots.sort();
-            roots.dedup();
-        }
-        let peer = run.peer.clone();
-        // The server answers after import. Build the snapshot off the reconfiguration path.
-        self.runtime.spawn(async move {
-            #[derive(serde::Serialize)]
-            struct Project<'a> {
-                uri: String,
-                libraries: &'a Value,
-            }
-            #[derive(serde::Serialize)]
-            struct Snapshot<'a> {
-                projects: Vec<Project<'a>>,
-            }
-            let libraries = java_libraries(&config).unwrap_or(&Value::Null);
-            // Each module needs the entire list. Bound the product before JSON-RPC expands it.
-            if !library_snapshot_fits(roots.len(), libraries) {
+            root_count += modules.and_then(Value::as_array).into_iter().flatten().count();
+            if !library_snapshot_fits(root_count, libraries) {
                 tracing::warn!("java-analyzer: Project Structure libraries exceed the snapshot size limit");
                 return;
             }
-            let projects = roots.iter().map(|root| Project { uri: uri::path_to_uri_string(root), libraries }).collect();
-            if let Err(e) = peer.request::<_, Value>(REPLACE_LIBRARIES, Snapshot { projects }, None).await {
+        }
+        let snapshot = self.java_library_snapshot(server, &config);
+        let peer = run.peer.clone();
+        // The server answers after import. Build the snapshot off the reconfiguration path.
+        self.runtime.spawn(async move {
+            if let Err(e) = peer.request::<_, Value>(REPLACE_LIBRARIES, snapshot, None).await {
                 tracing::warn!("java-analyzer: Project Structure libraries were not applied: {e}");
             }
         });

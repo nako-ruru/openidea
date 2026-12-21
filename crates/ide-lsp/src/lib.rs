@@ -541,6 +541,8 @@ pub struct LspManager {
     razor: razor::State,
     /// Source archives attached via `java-analyzer/attachSources`, replayed after a server restart.
     attached_java_sources: Mutex<HashMap<PathBuf, PathBuf>>,
+    /// Compiled Kotlin libraries exposed to java-analyzer by the Kotlin bridge.
+    java_kotlin_libraries: Mutex<Vec<java_project::JavaKotlinProject>>,
     java_classpath_revision: std::sync::atomic::AtomicU64,
     /// Called on a blocking worker when replayed Java source attachments rewrote stubs on disk.
     java_sources_replayed_hook: RwLock<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -904,6 +906,7 @@ impl LspManager {
             notebooks: Mutex::new(HashMap::new()),
             razor: razor::State::default(),
             attached_java_sources: Mutex::new(HashMap::new()),
+            java_kotlin_libraries: Mutex::new(Vec::new()),
             java_classpath_revision: Default::default(),
             java_sources_replayed_hook: RwLock::new(None),
         })
