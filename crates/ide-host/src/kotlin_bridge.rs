@@ -214,7 +214,16 @@ impl KotlinBridge {
         match self.java_server() {
             None => Err(IdeError::unavailable("no Java language server serves the project")),
             Some(JavaServer::Jdtls) => {
-                let snapshot = serde_json::to_value(projects).map_err(|e| IdeError::internal(e.to_string()))?;
+                // KotlinLibraries accepts published directories only; Gradle compile classpath jars
+                // are passed to java-analyzer, not jdtls (which imports Gradle dependencies itself).
+                let libraries: Vec<ProjectLibraries> = projects
+                    .iter()
+                    .map(|project| ProjectLibraries {
+                        project_uri: project.project_uri.clone(),
+                        libraries: project.libraries.iter().filter(|library| library.path.is_dir()).cloned().collect(),
+                    })
+                    .collect();
+                let snapshot = serde_json::to_value(&libraries).map_err(|e| IdeError::internal(e.to_string()))?;
                 self.lsp.wait_jdtls_imported(&self.root, deadline, cancel).await?;
                 let response = self.lsp.jdtls_command_cancellable(&self.root, COMMAND, vec![snapshot], cancel).await?;
                 if response.as_u64().is_none() {

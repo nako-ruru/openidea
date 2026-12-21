@@ -58,6 +58,8 @@ struct GradleBridgeProject {
     main: Vec<String>,
     #[serde(default)]
     test: Vec<String>,
+    #[serde(default)]
+    classpath: Vec<String>,
 }
 
 /// Whether any linked Gradle project has Kotlin sources the bridge should compile.
@@ -154,6 +156,12 @@ pub fn build_gradle(
                     if path.is_dir() && !libraries.iter().any(|l: &Library| l.path == path && l.test == test) {
                         libraries.push(Library { path, test });
                     }
+                }
+            }
+            for entry in &project.classpath {
+                let path = PathBuf::from(entry);
+                if (path.is_dir() || path.is_file()) && !libraries.iter().any(|l: &Library| l.path == path) {
+                    libraries.push(Library { path, test: false });
                 }
             }
             if !libraries.is_empty() {
