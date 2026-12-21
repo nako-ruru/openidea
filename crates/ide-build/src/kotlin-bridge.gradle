@@ -2,11 +2,9 @@
 // one `@openidea-kotlin-bridge\t{json}` line per project with its class output folders.
 import groovy.json.JsonOutput
 import org.gradle.api.DefaultTask
-import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
-import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
 
 abstract class OpenideaKotlinBridgeTask extends DefaultTask {
@@ -19,21 +17,37 @@ abstract class OpenideaKotlinBridgeTask extends DefaultTask {
     @Input
     abstract ListProperty<String> getTestDirs()
 
-    @Internal
-    abstract ConfigurableFileCollection getClasspathFiles()
-
     @TaskAction
     void export() {
         def main = new ArrayList(mainDirs.getOrElse([]))
         main.unique()
         def test = new ArrayList(testDirs.getOrElse([]))
         test.unique()
+
         def classpath = new LinkedHashSet<String>()
+        def addFiles = { files ->
+            try {
+                files.each { File f ->
+                    if (f != null && f.exists()) classpath.add(f.absolutePath)
+                }
+            } catch (Throwable ignored) {}
+        }
         try {
-            classpathFiles.files.each { File f ->
-                if (f != null && f.exists()) classpath.add(f.absolutePath)
+            project.tasks.each { tk ->
+                try {
+                    def name = tk.name
+                    if (!name.startsWith('compile') || name.toLowerCase(Locale.ROOT).contains('test')) return
+                    if (tk instanceof org.gradle.api.tasks.compile.JavaCompile) {
+                        addFiles(tk.classpath.files)
+                    } else if (tk.hasProperty('libraries') && name.endsWith('Kotlin')) {
+                        addFiles(tk.libraries.files)
+                    } else if (tk.hasProperty('classpath') && name.endsWith('JavaWithJavac')) {
+                        addFiles(tk.classpath.files)
+                    }
+                } catch (Throwable ignored) {}
             }
         } catch (Throwable ignored) {}
+
         if (main.isEmpty() && test.isEmpty() && classpath.isEmpty()) return
         def payload = [projectUri: projectUri.get(), main: main, test: test]
         if (!classpath.isEmpty()) payload.classpath = classpath as List
@@ -75,7 +89,6 @@ gradle.beforeProject { Project p ->
         t.outputs.upToDateWhen { false }
     }
     def wired = new LinkedHashSet<String>()
-    def wiredClasspath = [false]
     def chosenVariant = variants[identity(p)] ?: variants[p.path]
 
     def isAndroidProject = { ->
@@ -104,19 +117,9 @@ gradle.beforeProject { Project p ->
         if (compileTask != null) wire(compileTask, test)
     }
 
-    def wireClasspath = { javacTask ->
-        if (javacTask == null || wiredClasspath[0]) return
-        try {
-            def classpath = javacTask.classpath
-            bridge.configure { t -> t.classpathFiles.from(classpath) }
-            wiredClasspath[0] = true
-        } catch (Throwable ignored) {}
-    }
-
     p.tasks.whenTaskAdded { Task added ->
         def name = added.name
-        def androidNow = isAndroidProject()
-        if (androidNow) {
+        if (isAndroidProject()) {
             if (chosenVariant != null) {
                 def v = cap(chosenVariant.toString())
                 def mainName = "compile${v}Kotlin".toString()
@@ -131,27 +134,11 @@ gradle.beforeProject { Project p ->
         } else if (name == 'compileTestKotlin' || name == 'compileTestKotlinJvm') {
             wire(added, true)
         }
-
-        def isJavac = false
-        try { isJavac = added.class.name.toLowerCase(Locale.ROOT).contains('javacompile') } catch (Throwable ignored) {}
-        if (isJavac) {
-            if (androidNow) {
-                if (chosenVariant != null) {
-                    if (name == "compile${cap(chosenVariant.toString())}JavaWithJavac".toString()) wireClasspath(added)
-                } else if (name.startsWith('compile') && name.endsWith('JavaWithJavac')
-                        && !name.toLowerCase(Locale.ROOT).contains('test')) {
-                    wireClasspath(added)
-                }
-            } else if (name == 'compileJava') {
-                wireClasspath(added)
-            }
-        }
     }
 
     p.afterEvaluate {
         try {
-            def androidNow = isAndroidProject()
-            if (androidNow) {
+            if (isAndroidProject()) {
                 if (chosenVariant != null) {
                     def v = cap(chosenVariant.toString())
                     wireNamed("compile${v}Kotlin".toString(), false)
@@ -173,29 +160,6 @@ gradle.beforeProject { Project p ->
                 wireNamed('compileKotlinJvm', false)
                 wireNamed('compileTestKotlin', true)
                 wireNamed('compileTestKotlinJvm', true)
-            }
-            if (!wiredClasspath[0]) {
-                def candidates = []
-                if (androidNow) {
-                    if (chosenVariant != null) {
-                        candidates << "compile${cap(chosenVariant.toString())}JavaWithJavac".toString()
-                    } else {
-                        candidates.addAll(p.tasks.names.findAll {
-                            it.startsWith('compile') && it.endsWith('JavaWithJavac')
-                                && !it.toLowerCase(Locale.ROOT).contains('test')
-                        })
-                    }
-                } else {
-                    candidates << 'compileJava'
-                }
-                for (String n : candidates) {
-                    def compileTask = null
-                    try { compileTask = p.tasks.findByName(n) } catch (Throwable ignored) {}
-                    if (compileTask != null) {
-                        wireClasspath(compileTask)
-                        break
-                    }
-                }
             }
         } catch (Throwable ignored) {}
     }
