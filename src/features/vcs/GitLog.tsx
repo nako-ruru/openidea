@@ -339,16 +339,18 @@ export function LogView() {
 
   // On mount, when the window switches to another project and when another of its
   // repositories is selected (its branches are needed to notice its refs moving).
-  const mounted = useRef(false);
+  // Wait for repository discovery instead of querying a guessed repository, and
+  // leave a reload another trigger already started (roots change, reveal) to finish.
+  const waitingForRoots = repo.length === 0 && storeLoading;
   useEffect(() => {
     lastRefs.current = null;
     allRefs.current = null;
     if (!scope || scope === useGitLog.getState().shownLog) initLogBranchFilter();
+    if (waitingForRoots) return;
     const state = logState(scope ?? undefined);
-    if (mounted.current || !state.loading) void reloadLog({ preserve: state.commits.length > 0 }, scope ?? undefined);
-    mounted.current = true;
-    if (!readOnly) void loadBranches(false).catch(() => undefined);
-  }, [root, repo, readOnly, scope]);
+    if (!state.loading) void reloadLog({ preserve: state.commits.length > 0 }, scope ?? undefined);
+    if (!readOnly && repo.length > 0) void loadBranches(false).catch(() => undefined);
+  }, [root, repo, readOnly, scope, waitingForRoots]);
 
   // Once the repository's branches are known, settle the branch filter (the
   // remembered refs, else the current branch) and load the log with it.
@@ -360,7 +362,7 @@ export function LogView() {
     lastRefs.current = refsSignature(branch, branches) + JSON.stringify(useVcs.getState().heads);
     const settled = initLogBranchFilter();
     const { commits, loading } = useGitLog.getState();
-    if (settled || (!commits.length && !loading)) void reloadLog();
+    if (settled || (!commits.length && !loading)) void reloadLog({ preserve: commits.length > 0 });
   }, [root, repo, branchesLoaded, active]);
 
   // HEAD or a branch tip moved (commit, undo, reset, rebase, fetch…): reload (keeps the selection).

@@ -760,7 +760,8 @@ export function installGitLog(): () => void {
       }
       // A log nobody has looked at yet loads when it is shown.
       const { commits, loading, done, error } = useGitLog.getState();
-      if (commits.length || loading || done || error !== null) void reloadLog({ preserve: comparisons.has(shownLog) });
+      if (commits.length || loading || done || error !== null)
+        void reloadLog({ preserve: comparisons.has(shownLog) || commits.length > 0 });
     }
   });
   // Loaded rows show the authors of the old mapping, and the User filter matched by it.
