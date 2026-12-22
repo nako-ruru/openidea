@@ -1401,6 +1401,10 @@ function loadPage(replace: boolean, id: string, before = false): Promise<void> {
       const tagSets = new Map<string, Set<string>>();
       const cachedSets = new Set<string>();
       const routedByRepo = new Map<string, string[]>();
+      // With several repositories selected, route a plain branch filter with each repository's
+      // own branch list instead of sending every branch to every repository (which fails with
+      // `unknown revision` in a repository that lacks some of them and reloads the log again).
+      const needsRouting = nonNullRoots.length > 1 && activeBranches.some(isPlainBranchRef);
       if (!f.branchTargets?.length && !f.range) {
         await Promise.all(
           nonNullRoots.map(async (repo) => {
@@ -1410,7 +1414,10 @@ function loadPage(replace: boolean, id: string, before = false): Promise<void> {
               return;
             }
             if (cachedGitBranches(repo)) cachedSets.add(repo);
-            branchSets.set(repo, await repoBranches(repo));
+            branchSets.set(
+              repo,
+              await repoBranches(repo, { load: needsRouting && vcsKindOf(repo) === "git" }),
+            );
           }),
         );
         const plain = activeBranches.filter(isPlainBranchRef);
