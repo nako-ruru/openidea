@@ -491,15 +491,22 @@ async function smoke(language: string, c = CASES[language]!) {
     filled = ` (filled in after ${((Date.now() - since) / 1000).toFixed(1)} s)`;
   }
 
-  // The value, not kotlin-lsp's "Collecting data…" placeholder.
-  const value = await evaluate(c.evaluate[0], "repl", s);
-  expect(value.value, c.evaluate[0]).toMatch(c.evaluate[1]);
-  for (const statement of c.statements ?? []) {
-    // oxlint-disable-next-line no-await-in-loop -- execute a statement before observing its side effect.
-    await evaluate(statement.execute, "repl", s);
-    // oxlint-disable-next-line no-await-in-loop -- each observation belongs to the preceding statement.
-    const observed = await evaluate(statement.observe[0], "repl", s);
-    expect(observed.value, statement.execute).toMatch(statement.observe[1]);
+  // kotlin-lsp attach sessions have no module scope, so compiling any evaluated expression fails
+  // with "Class not found: kotlin/Unit" (Kotlin/kotlin-lsp#289). The IDE starts the JVM itself
+  // so it can also attach the JDWP memory inspector, so it has to use attach; leave evaluation out.
+  let evaluated: string | null = null;
+  if (c.adapter !== "kotlin-lsp") {
+    // The value, not kotlin-lsp's "Collecting data…" placeholder.
+    const value = await evaluate(c.evaluate[0], "repl", s);
+    expect(value.value, c.evaluate[0]).toMatch(c.evaluate[1]);
+    evaluated = value.value;
+    for (const statement of c.statements ?? []) {
+      // oxlint-disable-next-line no-await-in-loop -- execute a statement before observing its side effect.
+      await evaluate(statement.execute, "repl", s);
+      // oxlint-disable-next-line no-await-in-loop -- each observation belongs to the preceding statement.
+      const observed = await evaluate(statement.observe[0], "repl", s);
+      expect(observed.value, statement.execute).toMatch(statement.observe[1]);
+    }
   }
   if (c.adapter === "gdb") {
     const expression = await evaluate(c.variable, "watch", s);
@@ -513,9 +520,10 @@ async function smoke(language: string, c = CASES[language]!) {
   // The JVM debuggers offer caught / uncaught exceptions; Delve offers none.
   if (c.memory) expect(filterIds, `exception filters of ${c.adapter}`).not.toHaveLength(0);
   const waits = events.slice(begun).filter((e) => e.startsWith("task Waiting for")).length;
+  const evalNote = evaluated === null ? "" : `evaluated ${evaluated}; `;
   console.info(
     `${language}: ${c.adapter} stopped after ${(firstStop / 1000).toFixed(1)} s (${waits} wait task events); ` +
-      `${c.variable} = ${locals.find((v) => v.name === c.variable)?.value}${filled}; evaluated ${value.value}; ` +
+      `${c.variable} = ${locals.find((v) => v.name === c.variable)?.value}${filled}; ${evalNote}` +
       `exception filters [${filterIds.join(", ")}]`,
   );
 
