@@ -648,7 +648,7 @@ describe("LanguageServersPage", () => {
   const open = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
     await waitFor(() => expect(language(name)).not.toBeNull());
     await user.click(language(name)!);
-    return screen.getByLabelText(`${name} tools`);
+    return screen.findByLabelText(`${name} tools`);
   };
 
   it("opens one language on a phone and returns to the filtered list", async () => {
@@ -851,7 +851,7 @@ describe("LanguageServersPage", () => {
     renderPage();
     await open(user, "Go");
     await user.keyboard("{ArrowDown}");
-    expect(screen.getByLabelText("JavaScript tools")).toBeInTheDocument();
+    expect(await screen.findByLabelText("JavaScript tools")).toBeInTheDocument();
   });
 
   it("filters to languages missing tools and by tool name", async () => {
@@ -859,7 +859,7 @@ describe("LanguageServersPage", () => {
     renderPage();
     await waitFor(() => expect(language("TypeScript")).not.toBeNull());
     await user.click(screen.getByRole("button", { name: "Show Only Languages Missing Tools" }));
-    expect(language("TypeScript")).toBeNull();
+    await waitFor(() => expect(language("TypeScript")).toBeNull());
     expect(language("Go")).not.toBeNull();
     await user.type(screen.getByRole("textbox", { name: "Filter languages" }), "zls");
     expect(language("Go")).toBeNull();
@@ -867,31 +867,38 @@ describe("LanguageServersPage", () => {
   });
 
   it("shows backend errors", async () => {
-    vi.spyOn(backend, "list").mockRejectedValueOnce(new Error("boom"));
+    vi.spyOn(backend, "forNames").mockRejectedValueOnce(new Error("boom"));
     renderPage();
     expect(await screen.findByRole("alert")).toHaveTextContent("boom");
   });
 
-  it("shows the language list before the tool status list finishes, then loads details", async () => {
-    let resolveList!: (tools: ToolInfo[]) => void;
-    vi.spyOn(backend, "list").mockImplementationOnce(
-      () =>
-        new Promise<ToolInfo[]>((resolve) => {
-          resolveList = resolve;
-        }),
-    );
+  it("loads only the selected language's tools and remembers loaded languages in the panel", async () => {
+    let resolveGo!: (tools: ToolInfo[]) => void;
+    const requests = vi.spyOn(backend, "forNames").mockImplementation((names) => {
+      if (names.includes("gopls"))
+        return new Promise<ToolInfo[]>((resolve) => {
+          resolveGo = resolve;
+        });
+      return Promise.resolve(sampleTools().filter((t) => names.includes(t.name)));
+    });
     const user = userEvent.setup();
     renderPage();
     await waitFor(() => expect(language("Go")).not.toBeNull());
-    expect(screen.getByText("Loading…")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Show Only Languages Missing Tools" })).toBeDisabled();
     await user.click(language("Go")!);
     expect(language("Go")).toHaveAttribute("aria-current", "true");
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+    expect(requests.mock.calls.flatMap((call) => call[0] ?? [])).not.toContain("rust-analyzer");
     await act(async () => {
-      resolveList(sampleTools());
+      resolveGo(sampleTools().filter((t) => ["gopls", "delve"].includes(t.name)));
     });
     await waitFor(() => expect(toolItem("gopls")).toHaveAttribute("aria-current", "true"));
     expect(screen.getByLabelText("Go tools")).toContainElement(toolItem("gopls"));
+    const calls = requests.mock.calls.length;
+    await user.click(language("C")!);
+    await waitFor(() => expect(language("C")).toHaveAttribute("aria-current", "true"));
+    await user.click(language("Go")!);
+    await waitFor(() => expect(toolItem("gopls")).toHaveAttribute("aria-current", "true"));
+    expect(requests.mock.calls.length).toBe(calls);
   });
 });
 

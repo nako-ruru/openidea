@@ -293,6 +293,7 @@ mod tests {
                 "lsp_stop",
                 "plugin_web_page",
                 "tools_catalog",
+                "tools_for_names",
                 "tools_install",
                 "tools_list",
             ]

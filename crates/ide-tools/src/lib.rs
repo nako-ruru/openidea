@@ -1169,10 +1169,26 @@ impl Tools {
                 names.push(name.clone());
             }
         }
+        self.list_usage(&usage, &names)
+    }
+
+    /// Status of only the named tools, for the selected language's settings.
+    pub fn list_selected(&self, langs: &[LanguageConfig], names: &[String]) -> Vec<ToolInfo> {
+        let usage = usages(langs);
+        let mut unique: Vec<String> = Vec::with_capacity(names.len());
+        for name in names {
+            if !unique.contains(name) {
+                unique.push(name.clone());
+            }
+        }
+        self.list_usage(&usage, &unique)
+    }
+
+    fn list_usage(&self, usage: &BTreeMap<String, Usage>, names: &[String]) -> Vec<ToolInfo> {
         let next = AtomicUsize::new(0);
         let results: Mutex<Vec<ToolInfo>> = Mutex::new(Vec::with_capacity(names.len()));
         std::thread::scope(|s| {
-            for _ in 0..8 {
+            for _ in 0..names.len().min(8) {
                 s.spawn(|| {
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);

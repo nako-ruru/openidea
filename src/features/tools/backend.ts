@@ -19,6 +19,8 @@ export interface ToolsBackend {
   list(): Promise<ToolInfo[]>;
   /** Static language and tool list, without probing installed executables. */
   catalog(): Promise<ToolCatalogEntry[]>;
+  /** Status and settings of only the named tools, for the selected language. */
+  forNames(names: string[]): Promise<ToolInfo[]>;
   install(name: string, request: RequestId, onEvent: (e: InstallEvent) => void): Promise<ToolInfo>;
   uninstall(name: string): Promise<ToolInfo>;
   /** Newer versions of the tools the IDE installed (release downloads and npm packages). */
@@ -39,6 +41,7 @@ export interface ToolsBackend {
 export const tauriToolsBackend: ToolsBackend = {
   list: () => call(commands.toolsList()),
   catalog: () => call(commands.toolsCatalog()),
+  forNames: (names) => call(commands.toolsForNames(names)),
   install: (name, request, onEvent) => {
     const channel = new Channel<InstallEvent>();
     channel.onmessage = onEvent;
@@ -200,6 +203,11 @@ export class MemoryToolsBackend implements ToolsBackend {
       alternatives: [...t.alternatives],
       companion: t.companion,
     }));
+  }
+
+  async forNames(names: string[]) {
+    const wanted = new Set(names);
+    return this.tools.filter((t) => wanted.has(t.name)).map((t) => ({ ...t }));
   }
 
   async updates() {

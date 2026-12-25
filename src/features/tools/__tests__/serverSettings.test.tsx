@@ -68,7 +68,7 @@ describe("Language Servers page settings", () => {
       screen.queryByRole("list", { name: "Languages" })?.querySelector<HTMLElement>(`[data-language="${name}"]`);
     await waitFor(() => expect(row()).toBeTruthy());
     await user.click(row()!);
-    return within(screen.getByLabelText(`${name} tools`));
+    return within(await screen.findByLabelText(`${name} tools`));
   };
   const details = (name: string) => screen.getByLabelText(`${name} details`);
   const renderPage = () =>

@@ -1090,6 +1090,7 @@ toolchain_check                              always             project_host bin
 toolchains_detect                            always             project_host bindings async
 tools_catalog                                outside_project    project_host bindings sync
 tools_download_update                        outside_restricted project_host bindings async
+tools_for_names                              outside_project    project_host bindings async
 tools_install                                outside_project    project_host bindings async
 tools_install_downloaded_updates             outside_restricted project_host bindings async
 tools_list                                   outside_project    project_host bindings async

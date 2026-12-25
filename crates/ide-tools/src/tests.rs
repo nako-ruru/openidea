@@ -212,6 +212,16 @@ fn catalog_lists_tool_identity_without_installation_probing() {
 }
 
 #[test]
+fn selected_tools_probe_only_requested_names() {
+    let env = Env::new();
+    let names = vec!["gopls".to_string(), "ty".to_string(), "gopls".to_string(), "unknown".to_string()];
+    let list = env.tools().list_selected(&langs(), &names);
+    assert_eq!(list.len(), 2);
+    assert_eq!(find(&list, "gopls").status, ToolStatus::Missing);
+    assert_eq!(find(&list, "ty").command, "ty");
+}
+
+#[test]
 fn interchangeable_servers_list_their_alternatives() {
     let env = Env::new();
     env.script(&env.sys, "curl", "exit 1");

@@ -704,6 +704,10 @@ export function LanguageServersPage() {
   const [selectedTool, setSelectedTool] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [catalog, setCatalog] = useState<ToolCatalogEntry[] | null>(null);
+  const [languageDetails, setLanguageDetails] = useState<Readonly<Record<string, ToolInfo[]>>>({});
+  const [readyLanguages, setReadyLanguages] = useState<ReadonlySet<string>>(() => new Set());
+  const [detailErrors, setDetailErrors] = useState<Readonly<Record<string, string>>>({});
+  const pendingLanguages = useRef(new Map<string, { token: symbol; names: string }>());
   const list = useRef<HTMLUListElement>(null);
   const known = useLanguageChoices();
   const staged = form.useValue("languageServers") as Record<string, ServerEntry> | undefined;
@@ -720,14 +724,17 @@ export function LanguageServersPage() {
         })
         .catch(() => {});
     };
-    void refreshTools();
     loadCatalog();
     // Asks each install source once per session; the refresh button asks again.
     if (!useTools.getState().updatesChecked) void checkToolUpdates();
     // Applied paths and servers change what is found and listed.
     const off = onIdeEvent("settingsChanged", (e) => {
       if (!e.key || /^(tools|languageServers|toolDownloads\.vueLanguageServerVersion)(\.|$)/.test(e.key)) {
-        void refreshTools();
+        if (useTools.getState().loaded) void refreshTools();
+        pendingLanguages.current.clear();
+        setLanguageDetails({});
+        setReadyLanguages(new Set());
+        setDetailErrors({});
         loadCatalog();
       }
     });
@@ -737,8 +744,16 @@ export function LanguageServersPage() {
     };
   }, []);
 
-  // The sidebar renders the static catalog until the full status list arrives.
-  const sidebarTools = useMemo(() => (loaded ? tools : (catalog ?? []).map(catalogTool)), [loaded, tools, catalog]);
+  // Sidebar ids come from the catalog; probed statuses overlay it once a language loaded.
+  const sidebarTools = useMemo(() => {
+    if (catalog === null) return loaded ? tools : [];
+    const probed = new Map<string, ToolInfo>();
+    for (const list of Object.values(languageDetails)) {
+      for (const tool of list) probed.set(tool.name, tool);
+    }
+    for (const tool of tools) probed.set(tool.name, tool);
+    return catalog.map((t) => probed.get(t.name) ?? catalogTool(t));
+  }, [catalog, languageDetails, tools, loaded]);
 
   // The backend's list, minus servers removed here and plus servers added here (until Apply).
   const { all, pending } = useMemo(() => {
@@ -793,6 +808,45 @@ export function LanguageServersPage() {
   }, [focus, consume]);
 
   const selectedName = selected?.name;
+  const selectedToolNames = selected?.tools.map((t) => t.name).join("\n") ?? "";
+  const selectedReady = !!selected && (loaded || readyLanguages.has(selected.name));
+  const selectedError = selected ? detailErrors[selected.name] : undefined;
+  useEffect(() => {
+    if (!selectedName || loaded || readyLanguages.has(selectedName)) return;
+    const pending = pendingLanguages.current.get(selectedName);
+    if (pending?.names === selectedToolNames) return;
+    const names = selectedToolNames ? selectedToolNames.split("\n") : [];
+    if (!names.length) {
+      setReadyLanguages((prev) => (prev.has(selectedName) ? prev : new Set(prev).add(selectedName)));
+      return;
+    }
+    setDetailErrors((prev) => {
+      if (!(selectedName in prev)) return prev;
+      const { [selectedName]: _removed, ...rest } = prev;
+      return rest;
+    });
+    const token = Symbol();
+    pendingLanguages.current.set(selectedName, { token, names: selectedToolNames });
+    void toolsBackend()
+      .forNames(names)
+      .then((details) => {
+        if (pendingLanguages.current.get(selectedName)?.token !== token) return;
+        setLanguageDetails((prev) => ({ ...prev, [selectedName]: details }));
+        setReadyLanguages((prev) => (prev.has(selectedName) ? prev : new Set(prev).add(selectedName)));
+      })
+      .catch((e) => {
+        if (pendingLanguages.current.get(selectedName)?.token !== token) return;
+        setDetailErrors((prev) => ({
+          ...prev,
+          [selectedName]: e instanceof Error ? e.message : String(e),
+        }));
+      })
+      .finally(() => {
+        if (pendingLanguages.current.get(selectedName)?.token === token) pendingLanguages.current.delete(selectedName);
+      });
+  }, [selectedName, selectedToolNames, loaded, readyLanguages]);
+
+  const notice = error ?? selectedError ?? null;
   useEffect(() => {
     if (!selectedName) return;
     list.current?.querySelector<HTMLElement>(`[data-language="${CSS.escape(selectedName)}"]`)?.scrollIntoView?.({
@@ -863,7 +917,11 @@ export function LanguageServersPage() {
             size="small"
             title="Re-check installed tools"
             onClick={() => {
-              void refreshTools();
+              pendingLanguages.current.clear();
+              setLanguageDetails({});
+              setReadyLanguages(new Set());
+              setDetailErrors({});
+              if (useTools.getState().loaded) void refreshTools();
               void checkToolUpdates();
             }}
           />
@@ -882,9 +940,12 @@ export function LanguageServersPage() {
           icon="filter"
           size="small"
           title="Show Only Languages Missing Tools"
-          disabled={!loaded}
-          pressed={needsSetup && loaded}
-          onClick={() => setNeedsSetup(!needsSetup)}
+          pressed={needsSetup}
+          onClick={() => {
+            const show = !needsSetup;
+            setNeedsSetup(show);
+            if (show && !loaded) void refreshTools();
+          }}
         />
       </div>
       <SearchField
@@ -932,7 +993,7 @@ export function LanguageServersPage() {
     </div>
   );
   const detail = selected ? (
-    loaded ? (
+    selectedReady ? (
       <LanguageDetails
         key={selected.name}
         language={selected}
@@ -944,16 +1005,16 @@ export function LanguageServersPage() {
         removeButton={phone && removable ? removeButton : null}
       />
     ) : (
-      <EmptyState className={styles.detailsEmpty} title="Loading…" />
+      <EmptyState className={styles.detailsEmpty} title={selectedError ?? "Loading…"} />
     )
   ) : null;
 
   return (
     <div className={styles.page}>
       {!phone && intro}
-      {error && (
+      {notice && (
         <div className={styles.error} role="alert">
-          {error}
+          {notice}
         </div>
       )}
       {phone ? (
@@ -969,7 +1030,7 @@ export function LanguageServersPage() {
           <SplitHandle aria-label={tx("Resize language server panes")} />
           <SplitPanel id="details" minSize="240px">
             {detail ?? (
-              <EmptyState className={styles.detailsEmpty} title={loaded ? "No language selected" : "Loading…"} />
+              <EmptyState className={styles.detailsEmpty} title={listReady ? "No language selected" : "Loading…"} />
             )}
           </SplitPanel>
         </SplitGroup>

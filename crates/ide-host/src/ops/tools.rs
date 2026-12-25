@@ -144,6 +144,14 @@ pub fn tools_catalog(host: &Host, window: &str) -> IdeResult<Vec<ToolCatalogEntr
     Ok(ide_tools::catalog(&langs))
 }
 
+/// Status of the named tools only, for the selected language's settings.
+#[command(trust = outside_project)]
+pub async fn tools_for_names(host: &Host, window: &str, names: Vec<String>) -> IdeResult<Vec<ToolInfo>> {
+    let tools = tools(host, window)?;
+    let langs = languages(host, window);
+    blocking_value(move || tools.list_selected(&langs, &names)).await
+}
+
 /// A language server stopped for a tool install, in the project manager that runs it.
 type StoppedServer = (Arc<LspManager>, ServerId);
 
@@ -377,6 +385,7 @@ ide_command::domain!(
     jdtls_required_java,
     tools_catalog,
     tools_download_update,
+    tools_for_names,
     tools_install,
     tools_install_downloaded_updates,
     tools_list,
