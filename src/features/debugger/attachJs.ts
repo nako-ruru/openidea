@@ -26,7 +26,6 @@ import { LOCAL_ADB_SOURCE, splitAndroidDeviceKey } from "@/platform/android";
 import { webRootOf } from "./browser";
 import { AttachJsForm } from "./attachJsForm";
 import {
-  ATTACH_ANDROID_WEBVIEW,
   ATTACH_CDP,
   attachJsFields,
   attachTargetOf,
