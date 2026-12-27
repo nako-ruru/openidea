@@ -350,6 +350,8 @@ debug_jvm_memory_instances                   trusted            project_host bin
 debug_jvm_memory_referrers                   trusted            project_host bindings async
 debug_jvm_thread_dump                        trusted            project_host bindings async
 debug_listen_for_jvm                         trusted            project_host bindings async
+debug_loaded_sources                         trusted            project_host bindings async
+debug_open_loaded_source                     trusted            project_host bindings async
 debug_pause                                  trusted            project_host bindings async
 debug_read_memory                            trusted            project_host bindings async
 debug_redefine_classes                       trusted            project_host bindings async

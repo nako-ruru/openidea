@@ -17005,7 +17005,6 @@ export type LinkTarget = "dir" | "file" |
 /**  Dangling, outside the repository (absolute or above its root), or a link loop. */
 "unresolved";
 
-/**  Settings › System Settings › Caches: where the local data lives. */
 /**
  *  A script the debugger reported as loaded. `sourceReference > 0` sources have no local file
  *  (and `url` names the URL or pseudo-path the debugger gave them); a local source has `path`.
@@ -17019,6 +17018,7 @@ export type LoadedSource = {
 	path: string | null,
 };
 
+/**  Settings › System Settings › Caches: where the local data lives. */
 export type LocalDataInfo = {
 	/**  The directory in use by this run. */
 	current: string,
