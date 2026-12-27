@@ -534,13 +534,7 @@ impl RemoteAdb {
             None => (None, None),
         };
         let local_port = tunnel.as_ref().map(Tunnel::port).unwrap_or(remote_port);
-        let entry = WebViewTunnel {
-            tunnel,
-            adb,
-            ssh_id,
-            serial: serial.to_owned(),
-            remote_port,
-        };
+        let entry = WebViewTunnel { tunnel, adb, ssh_id, serial: serial.to_owned(), remote_port };
         let replaced = self.webviews.lock().await.insert((project.root.clone(), local_port), entry);
         if let Some(old) = replaced {
             close_webview_tunnel(&host.ssh, old).await;

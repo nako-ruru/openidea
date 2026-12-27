@@ -69,10 +69,8 @@ fn parse_process_table(text: &str) -> HashMap<u32, String> {
     let mut out = HashMap::new();
     for line in lines {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        let (Some(pid), Some(name)) = (
-            fields.get(pid_col).and_then(|v| v.parse::<u32>().ok()),
-            fields.get(name_col),
-        ) else {
+        let (Some(pid), Some(name)) = (fields.get(pid_col).and_then(|v| v.parse::<u32>().ok()), fields.get(name_col))
+        else {
             continue;
         };
         out.entry(pid).or_insert_with(|| (*name).to_owned());
@@ -117,9 +115,7 @@ pub fn webview_processes_on(
         });
     }
     if out.is_empty() {
-        return Err(IdeError::not_found(format!(
-            "No debuggable WebView process matches '{filter}' on {serial}"
-        )));
+        return Err(IdeError::not_found(format!("No debuggable WebView process matches '{filter}' on {serial}")));
     }
     Ok(out)
 }
@@ -179,10 +175,7 @@ Num       RefCount Protocol Flags    Type St Inode Path
 ";
         assert_eq!(
             parse_unix_sockets(text),
-            vec![
-                ("webview_devtools_remote_77".into(), 77),
-                ("webview_devtools_remote_4242".into(), 4242),
-            ]
+            vec![("webview_devtools_remote_77".into(), 77), ("webview_devtools_remote_4242".into(), 4242),]
         );
     }
 

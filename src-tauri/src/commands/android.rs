@@ -5,13 +5,13 @@
 
 use crate::state::AppState;
 use ide_android::{
-    Adb, AdbEndpoint, AndroidDebugTarget, AndroidDevice, AndroidRunTargets, AndroidWebViewProcess,
-    BootedSimulator, LogcatLine,
+    Adb, AdbEndpoint, AndroidDebugTarget, AndroidDevice, AndroidRunTargets, AndroidWebViewProcess, BootedSimulator,
+    LogcatLine,
 };
 use ide_command::desktop_command;
 use ide_core::{IdeError, IdeResult, RequestId};
-use ide_host::ops::webview::{AndroidWebViewEndpoint, JsCdpDiscovery, discover_cdp_targets};
 use ide_host::Project;
+use ide_host::ops::webview::{AndroidWebViewEndpoint, JsCdpDiscovery, discover_cdp_targets};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::ipc::Channel;
@@ -451,11 +451,7 @@ pub async fn android_webview_open(
 #[desktop_command(trust = trusted)]
 #[tauri::command]
 #[specta::specta]
-pub async fn android_webview_close(
-    state: State<'_, AppState>,
-    window: WebviewWindow,
-    port: u16,
-) -> IdeResult<()> {
+pub async fn android_webview_close(state: State<'_, AppState>, window: WebviewWindow, port: u16) -> IdeResult<()> {
     let project = state.project(window.label()).ok();
     let root = project.as_ref().map(|p| p.root.clone()).unwrap_or_default();
     state.host.remote_adb.webview_close(&state.host, &root, port).await

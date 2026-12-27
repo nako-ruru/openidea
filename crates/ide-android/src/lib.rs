@@ -20,9 +20,7 @@ pub use avd::{Avd, avd_home, parse_avd_names, read_avd};
 pub use debug::AndroidDebugTarget;
 pub use ios::{BootedSimulator, booted_simulators, parse_ndjson, parse_simulators, simulator_log};
 pub use model::*;
-pub use webview::{
-    AndroidWebViewProcess, webview_forward_on, webview_forward_remove_on, webview_processes_on,
-};
+pub use webview::{AndroidWebViewProcess, webview_forward_on, webview_forward_remove_on, webview_processes_on};
 
 use ide_core::process::{own_group, prepare};
 use ide_core::{CancellationToken, IdeError, IdeResult};

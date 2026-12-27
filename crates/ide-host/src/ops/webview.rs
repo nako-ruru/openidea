@@ -66,7 +66,9 @@ fn target_id_from_path(path: &str) -> Option<String> {
 fn parse_cdp_endpoint(raw: &str) -> IdeResult<CdpAddress> {
     let value = raw.trim();
     if value.is_empty() {
-        return Err(IdeError::invalid("Enter a CDP endpoint, e.g. 127.0.0.1:9222 or ws://127.0.0.1:9222/devtools/page/…"));
+        return Err(IdeError::invalid(
+            "Enter a CDP endpoint, e.g. 127.0.0.1:9222 or ws://127.0.0.1:9222/devtools/page/…",
+        ));
     }
     if value.contains("://") {
         let url = url::Url::parse(value)
@@ -94,12 +96,7 @@ fn parse_cdp_endpoint(raw: &str) -> IdeResult<CdpAddress> {
         let Some(port) = port.filter(|p| *p != 0) else {
             return Err(IdeError::invalid(format!("'{value}' has no usable port")));
         };
-        return Ok(CdpAddress {
-            scheme,
-            host,
-            port,
-            target_id: target_id_from_path(url.path()),
-        });
+        return Ok(CdpAddress { scheme, host, port, target_id: target_id_from_path(url.path()) });
     }
     let (host, port) = value
         .rsplit_once(':')
@@ -118,9 +115,9 @@ fn parse_cdp_endpoint(raw: &str) -> IdeResult<CdpAddress> {
 }
 
 fn parse_targets(value: &Value, target_id: Option<&str>) -> IdeResult<Vec<JsCdpTarget>> {
-    let list = value
-        .as_array()
-        .ok_or_else(|| IdeError::unavailable("The CDP endpoint answered /json/list with something other than a list of targets"))?;
+    let list = value.as_array().ok_or_else(|| {
+        IdeError::unavailable("The CDP endpoint answered /json/list with something other than a list of targets")
+    })?;
     let text = |item: &Value, key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
     let mut out = Vec::new();
     for item in list {
@@ -179,10 +176,9 @@ pub async fn discover_cdp_targets(raw: &str) -> IdeResult<JsCdpDiscovery> {
             address.host, address.port
         )));
     }
-    let value: Value = response
-        .json()
-        .await
-        .map_err(|e| IdeError::unavailable(format!("CDP endpoint {}:{} returned invalid JSON: {e}", address.host, address.port)))?;
+    let value: Value = response.json().await.map_err(|e| {
+        IdeError::unavailable(format!("CDP endpoint {}:{} returned invalid JSON: {e}", address.host, address.port))
+    })?;
     let targets = parse_targets(&value, address.target_id.as_deref())?;
     Ok(JsCdpDiscovery { address: address.host, port: address.port, targets })
 }
@@ -198,10 +194,7 @@ mod tests {
             parse_cdp_endpoint("127.0.0.1:9222").unwrap(),
             CdpAddress { scheme: "http", host: "127.0.0.1".into(), port: 9222, target_id: None }
         );
-        assert_eq!(
-            parse_cdp_endpoint("http://localhost:9222").unwrap().url(),
-            "http://localhost:9222/json/list"
-        );
+        assert_eq!(parse_cdp_endpoint("http://localhost:9222").unwrap().url(), "http://localhost:9222/json/list");
         let ws = parse_cdp_endpoint("ws://[::1]:9333/devtools/page/ABC123").unwrap();
         assert_eq!(ws.scheme, "http");
         assert_eq!(ws.host, "::1");
