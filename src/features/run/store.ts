@@ -37,7 +37,7 @@ import {
 import { downloadJdkActions } from "@/platform/jdk";
 import { buildToolRecovery, goSdkRecovery, goSettingsAction } from "@/platform/buildToolRecovery";
 import { useProject } from "@/platform/project";
-import { isRemoteWindow } from "@/platform/remote";
+import { hostOs, isRemoteWindow } from "@/platform/remote";
 import { executeAction } from "@/platform/actions";
 import { workflowSettings } from "@/platform/workflowSettings";
 import {
@@ -1317,15 +1317,33 @@ async function runUnityTestsSession(sessionId: string, generation: number, confi
   }
 }
 
-async function remoteElevationPassword(): Promise<string | null> {
-  return promptInput({
-    title: t("Run with elevated privileges"),
-    label: t("Enter the password for sudo on the remote host:"),
+type RemoteElevation = { username: string | null; password: string };
+
+async function remoteElevationCredentials(): Promise<RemoteElevation | null> {
+  const title = t("Run with elevated privileges");
+  const windows = hostOs() === "windows";
+  let username: string | null = null;
+  if (windows) {
+    username = await promptInput({
+      title,
+      label: t("Enter the Windows administrator user name on the remote host:"),
+      hint: t("Used once for this launch and not saved."),
+      validate: (value) => (value.trim().length > 0 ? null : t("User name is required")),
+    });
+    if (username === null) return null;
+  }
+  const password = await promptInput({
+    title,
+    label: windows
+      ? t("Enter the Windows administrator password on the remote host:")
+      : t("Enter the password for sudo on the remote host:"),
     hint: t("Used once for this launch and not saved."),
     secret: true,
     keepWhitespace: true,
     validate: (value) => (value.length > 0 ? null : t("Password is required")),
   });
+  if (password === null) return null;
+  return { username, password };
 }
 
 /** Starts `config`, reusing the tab of a finished (or the given) session (see `reusableTab`). */
@@ -1695,12 +1713,12 @@ async function startRunIn(
     if (runtimes.get(sessionId)?.generation !== generation || getSession(sessionId)?.stopped)
       return getSession(sessionId) ?? null;
     if (agentNote) enqueue(sessionId, { kind: "system", text: agentNote });
-    let elevationPassword: string | null = null;
+    let elevation: RemoteElevation | null = null;
     if (started.elevated && isRemoteWindow()) {
-      elevationPassword = await remoteElevationPassword();
+      elevation = await remoteElevationCredentials();
       if (runtimes.get(sessionId)?.generation !== generation || getSession(sessionId)?.stopped)
         return getSession(sessionId) ?? null;
-      if (elevationPassword === null) {
+      if (elevation === null) {
         enqueue(sessionId, { kind: "system", text: t("Elevated launch cancelled.") + "\n" });
         flush(sessionId);
         patchSession(sessionId, { status: "failed", endedAt: Date.now() });
@@ -1712,9 +1730,9 @@ async function startRunIn(
     rt.resolveRequest = request;
     const info = await startWithRemedies(started, () => {
       request.controller.signal.throwIfAborted();
-      return elevationPassword === null
+      return elevation === null
         ? call(commands.runStart(started, channel, request.id))
-        : call(commands.runStartElevated(started, channel, request.id, elevationPassword));
+        : call(commands.runStartElevated(started, channel, request.id, elevation.password, elevation.username));
     }).finally(() => {
       if (rt.resolveRequest === request) delete rt.resolveRequest;
     });

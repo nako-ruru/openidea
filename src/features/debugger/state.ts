@@ -57,7 +57,7 @@ import { refreshExceptionFilters } from "./breakpoints/exceptions";
 import { flashTaskbarForBreakpoint, stopTaskbarFlash } from "./taskbarFlash";
 import { useProject } from "@/platform/project";
 import { modulesRunFrom } from "@/platform/buildModel";
-import { isRemoteWindow } from "@/platform/remote";
+import { hostOs, isRemoteWindow } from "@/platform/remote";
 import { queueNetworkEvent } from "./js/network";
 import { setRefused } from "./js/refusals";
 import {
@@ -1084,15 +1084,33 @@ function attachedAt(cwd: string | null): (() => AttachedModule) | undefined {
   return () => ({ ...(cwd === root ? modulesRunFrom(root, cwd) : { module: cwd }), test: false });
 }
 
-async function remoteElevationPassword(): Promise<string | null> {
-  return promptInput({
-    title: t("Run with elevated privileges"),
-    label: t("Enter the password for sudo on the remote host:"),
+type RemoteElevation = { username: string | null; password: string };
+
+async function remoteElevationCredentials(): Promise<RemoteElevation | null> {
+  const title = t("Run with elevated privileges");
+  const windows = hostOs() === "windows";
+  let username: string | null = null;
+  if (windows) {
+    username = await promptInput({
+      title,
+      label: t("Enter the Windows administrator user name on the remote host:"),
+      hint: t("Used once for this launch and not saved."),
+      validate: (value) => (value.trim().length > 0 ? null : t("User name is required")),
+    });
+    if (username === null) return null;
+  }
+  const password = await promptInput({
+    title,
+    label: windows
+      ? t("Enter the Windows administrator password on the remote host:")
+      : t("Enter the password for sudo on the remote host:"),
     hint: t("Used once for this launch and not saved."),
     secret: true,
     keepWhitespace: true,
     validate: (value) => (value.length > 0 ? null : t("Password is required")),
   });
+  if (password === null) return null;
+  return { username, password };
 }
 
 export async function startSession(
@@ -1120,10 +1138,10 @@ export async function startSession(
   }
   // Attaching to a JVM that may be gone: the finished session stays until the attach succeeds.
   const afterDetach = justDetached(options.process, launch.adapter);
-  let elevationPassword: string | null = null;
+  let elevation: RemoteElevation | null = null;
   if (launch.elevated && isRemoteWindow() && !options.start) {
-    elevationPassword = await remoteElevationPassword();
-    if (elevationPassword === null) return null;
+    elevation = await remoteElevationCredentials();
+    if (elevation === null) return null;
   }
   const previousActive = useDebug.getState().active;
   // The finished tab stays in place until the new session appears there.
@@ -1145,9 +1163,9 @@ export async function startSession(
     pendingConfigs.push(pending);
     const id = await (
       options.start?.() ??
-      (elevationPassword === null
+      (elevation === null
         ? call(commands.debugStart(launch))
-        : call(commands.debugStartElevated(launch, elevationPassword)))
+        : call(commands.debugStartElevated(launch, elevation.password, elevation.username)))
     ).finally(() => {
       // Its session took the entry when it was announced, unless it never was.
       const at = pendingConfigs.indexOf(pending);
