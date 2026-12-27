@@ -115,11 +115,7 @@ function chooseTarget(title: string, options: TargetChoiceOption[], signal: Abor
   });
 }
 
-async function pickOption(
-  title: string,
-  options: TargetChoiceOption[],
-  signal: AbortSignal,
-): Promise<string | null> {
+async function pickOption(title: string, options: TargetChoiceOption[], signal: AbortSignal): Promise<string | null> {
   if (options.length === 1) return options[0]!.key;
   const picked = await chooseTarget(title, options, signal);
   signal.throwIfAborted();
@@ -159,9 +155,7 @@ async function androidDevice(config: Pick<RunConfig, "params">): Promise<{ sourc
   }
   const selected = chosenAndroidDevice();
   if (!selected) {
-    throw new Error(
-      tx("Choose a running Android device in the title bar or enter its serial in the configuration."),
-    );
+    throw new Error(tx("Choose a running Android device in the title bar or enter its serial in the configuration."));
   }
   const decoded = splitAndroidDeviceKey(selected.id);
   const source = decoded.source;
@@ -193,10 +187,7 @@ function requirePages(targets: readonly JsCdpTarget[], filter: string | undefine
   );
 }
 
-async function choosePage(
-  pages: readonly JsCdpTarget[],
-  signal: AbortSignal,
-): Promise<JsCdpTarget> {
+async function choosePage(pages: readonly JsCdpTarget[], signal: AbortSignal): Promise<JsCdpTarget> {
   const key = await pickOption(
     tx("Select JavaScript page"),
     pages.map((page) => ({

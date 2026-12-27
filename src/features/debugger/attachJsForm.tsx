@@ -141,7 +141,9 @@ export function AttachJsForm({ config, errors, onChange }: RunConfigFormProps) {
             </FormRow>
             <FormRow
               label={tx("Device serial")}
-              hint={tx("Leave empty to use the title bar's device; otherwise an adb serial (e.g. emulator-5554 or phone serial)")}
+              hint={tx(
+                "Leave empty to use the title bar's device; otherwise an adb serial (e.g. emulator-5554 or phone serial)",
+              )}
             >
               <Input
                 mono
@@ -153,7 +155,9 @@ export function AttachJsForm({ config, errors, onChange }: RunConfigFormProps) {
             </FormRow>
             <FormRow
               label={tx("App / process")}
-              hint={tx("Limit discovery to this application id and its sub-processes; empty lists every debuggable WebView")}
+              hint={tx(
+                "Limit discovery to this application id and its sub-processes; empty lists every debuggable WebView",
+              )}
             >
               <Input
                 mono
