@@ -49,7 +49,11 @@ struct CdpAddress {
 impl CdpAddress {
     fn url(&self) -> String {
         let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
-        format!("{}://{}:{}/json/list", self.scheme, host, self.port)
+        let port = match (self.scheme, self.port) {
+            ("http", 80) | ("https", 443) => String::new(),
+            _ => format!(":{}", self.port),
+        };
+        format!("{}://{}{}/json/list", self.scheme, host, port)
     }
 }
 
@@ -147,6 +151,7 @@ pub async fn discover_cdp_targets(raw: &str) -> IdeResult<JsCdpDiscovery> {
     let address = parse_cdp_endpoint(raw)?;
     let url = address.url();
     let client = reqwest::Client::builder()
+        .tls_backend_preconfigured(ide_http::client::tls_config()?)
         .no_proxy()
         .timeout(REQUEST_TIMEOUT)
         .build()
