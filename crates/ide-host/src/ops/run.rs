@@ -493,16 +493,8 @@ pub async fn run_start_elevated(
     elevation_password: String,
     elevation_username: Option<String>,
 ) -> IdeResult<RunInfo> {
-    run_start_with_password(
-        host,
-        window,
-        config,
-        on_output,
-        request,
-        Some(elevation_password),
-        elevation_username,
-    )
-    .await
+    run_start_with_password(host, window, config, on_output, request, Some(elevation_password), elevation_username)
+        .await
 }
 
 async fn run_start_with_password(

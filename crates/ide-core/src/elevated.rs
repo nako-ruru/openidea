@@ -1043,13 +1043,9 @@ fn launch_helper_with_credentials(
 
     let wide = |s: &std::ffi::OsStr| -> Vec<u16> { s.encode_wide().chain(std::iter::once(0)).collect() };
     let wide_str = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
-    let username = password
-        .username()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| {
-            IdeError::new(crate::error::ErrorKind::PermissionDenied, "Windows administrator user name is required")
-        })?;
+    let username = password.username().map(str::trim).filter(|name| !name.is_empty()).ok_or_else(|| {
+        IdeError::new(crate::error::ErrorKind::PermissionDenied, "Windows administrator user name is required")
+    })?;
     let (user, domain) = windows_account_parts(username);
     let user_w = wide_str(&user);
     let domain_w = domain.as_deref().map(wide_str);
@@ -1066,10 +1062,7 @@ fn launch_helper_with_credentials(
         )
     };
     if ok == 0 {
-        return Err(windows_elevation_error(
-            io::Error::last_os_error(),
-            "Windows administrator authentication failed",
-        ));
+        return Err(windows_elevation_error(io::Error::last_os_error(), "Windows administrator authentication failed"));
     }
     struct Token(HANDLE);
     impl Drop for Token {
@@ -1080,11 +1073,7 @@ fn launch_helper_with_credentials(
     let token = Token(raw_token);
     let exe_text = exe.to_string_lossy();
     let secret_text = secret_path.to_string_lossy();
-    let command = format!(
-        "{} {HELPER_FLAG} {port} {}",
-        quote_windows_arg(&exe_text),
-        quote_windows_arg(&secret_text)
-    );
+    let command = format!("{} {HELPER_FLAG} {port} {}", quote_windows_arg(&exe_text), quote_windows_arg(&secret_text));
     let mut command_w = wide_str(&command);
     let application_w = wide(exe.as_os_str());
     let startup = STARTUPINFOW {
