@@ -2,7 +2,7 @@
  * Debug sessions as the UI sees them, fed by `IdeEvent::Debug` and by pulls
  * (threads, frames, locals) after each stop.
  */
-import { t, tx } from "@/platform/i18n";
+import { tx } from "@/platform/i18n";
 import { promptInput } from "@/workbench/inputDialogs";
 import { logError } from "@/platform/errorLog";
 import { workflowSettings } from "@/platform/workflowSettings";
@@ -1087,27 +1087,27 @@ function attachedAt(cwd: string | null): (() => AttachedModule) | undefined {
 type RemoteElevation = { username: string | null; password: string };
 
 async function remoteElevationCredentials(): Promise<RemoteElevation | null> {
-  const title = t("Run with elevated privileges");
+  const title = tx("Run with elevated privileges");
   const windows = hostOs() === "windows";
   let username: string | null = null;
   if (windows) {
     username = await promptInput({
       title,
-      label: t("Enter the Windows administrator user name on the remote host:"),
-      hint: t("Used once for this launch and not saved."),
-      validate: (value) => (value.trim().length > 0 ? null : t("User name is required")),
+      label: tx("Enter the Windows administrator user name on the remote host:"),
+      hint: tx("Used once for this launch and not saved."),
+      validate: (value) => (value.trim().length > 0 ? null : tx("User name is required")),
     });
     if (username === null) return null;
   }
   const password = await promptInput({
     title,
     label: windows
-      ? t("Enter the Windows administrator password on the remote host:")
-      : t("Enter the password for sudo on the remote host:"),
-    hint: t("Used once for this launch and not saved."),
+      ? tx("Enter the Windows administrator password on the remote host:")
+      : tx("Enter the password for sudo on the remote host:"),
+    hint: tx("Used once for this launch and not saved."),
     secret: true,
     keepWhitespace: true,
-    validate: (value) => (value.length > 0 ? null : t("Password is required")),
+    validate: (value) => (value.length > 0 ? null : tx("Password is required")),
   });
   if (password === null) return null;
   return { username, password };
