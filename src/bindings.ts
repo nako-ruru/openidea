@@ -600,9 +600,7 @@ export const commands = {
 	 *  after the user confirmed, when the installed app's signature or version blocks the install.
 	 */
 	androidUninstall: (serial: string, applicationId: string, source: string) => typedError<null, IdeError>(__TAURI_INVOKE("android_uninstall", { serial, applicationId, source })),
-	/**
-	 *  Removes the WebView forward/tunnel opened for local `port` ([`android_webview_open`]).
-	 */
+	/**  Removes the WebView forward/tunnel opened for local `port` ([`android_webview_open`]). */
 	androidWebviewClose: (port: number) => typedError<null, IdeError>(__TAURI_INVOKE("android_webview_close", { port })),
 	/**
 	 *  Forwards a discovered WebView DevTools socket to a local port (through an SSH tunnel for a
