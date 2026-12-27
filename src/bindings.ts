@@ -1000,6 +1000,16 @@ export const commands = {
 	 *  JVM to connect to `host:port`; returns the loopback port java-debug attaches to.
 	 */
 	debugListenForJvm: (request: RequestId, host: string, port: number) => typedError<number, IdeError>(__TAURI_INVOKE("debug_listen_for_jvm", { request, host, port })),
+	/**
+	 *  Scripts a JS page's debugger has loaded, including scripts without a local file (`blob:`,
+	 *  inline, eval). Runtime scripts are opened by `sourceReference` with `debug_open_loaded_source`.
+	 */
+	debugLoadedSources: (session: DebugSessionId) => typedError<LoadedSource[], IdeError>(__TAURI_INVOKE("debug_loaded_sources", { session })),
+	/**
+	 *  Copies a runtime script (`sourceReference` of `debug_loaded_sources`) to a temporary file and
+	 *  returns its path; breakpoints set in that file are sent to the adapter by the reference.
+	 */
+	debugOpenLoadedSource: (session: DebugSessionId, sourceReference: number, name: string) => typedError<string, IdeError>(__TAURI_INVOKE("debug_open_loaded_source", { session, sourceReference, name })),
 	debugPause: (session: DebugSessionId, threadId: number) => typedError<null, IdeError>(__TAURI_INVOKE("debug_pause", { session, threadId })),
 	/**
 	 *  Memory View: `count` bytes from `offset` bytes after `memory_reference` (a variable's,
@@ -16996,6 +17006,19 @@ export type LinkTarget = "dir" | "file" |
 "unresolved";
 
 /**  Settings › System Settings › Caches: where the local data lives. */
+/**
+ *  A script the debugger reported as loaded. `sourceReference > 0` sources have no local file
+ *  (and `url` names the URL or pseudo-path the debugger gave them); a local source has `path`.
+ */
+export type LoadedSource = {
+	/**  Session that owns the reference; set by the manager. */
+	session: DebugSessionId,
+	sourceReference: number,
+	name: string,
+	url: string | null,
+	path: string | null,
+};
+
 export type LocalDataInfo = {
 	/**  The directory in use by this run. */
 	current: string,

@@ -76,6 +76,7 @@ const useAnyOverlay = () =>
         s.breakpoints ||
         s.chooser ||
         s.targetChooser ||
+        s.loadedSources ||
         s.attach ||
         s.smartStep ||
         s.streamChooser ||

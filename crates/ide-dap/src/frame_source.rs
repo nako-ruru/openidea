@@ -82,11 +82,21 @@ impl Sources {
             frame.adapter_source = false;
             return;
         }
+        // js-debug names a runtime script by a URL; fetch the script by its reference.
+        if session.adapter == crate::js_debug::ADAPTER && frame.path.as_deref().is_some_and(|p| !p.exists()) {
+            frame.path = None;
+        }
         // An adapter's pseudo-path (e.g. LLDB disassembly) is intentionally skipped by frame_from.
-        if frame.path.is_some() || source["path"].as_str().is_some() {
+        // js-debug also gives runtime scripts a URL-like path; let those be fetched by reference.
+        if frame.path.is_some() || (source["path"].as_str().is_some() && session.adapter != crate::js_debug::ADAPTER) {
             return;
         }
         let Some(id) = reference else { return };
+        if let Some(path) = session.runtime_source_path(id) {
+            frame.path = Some(path.into());
+            frame.adapter_source = true;
+            return;
+        }
         if let Some((path, file)) = self.references.lock().get(&id) {
             frame.path = Some(path.clone().into());
             frame.adapter_source = file.is_some();

@@ -9861,5 +9861,11 @@
   "Device {serial} exists on several ADB sources. Choose one in the configuration's ADB source field.": "Device {serial} exists on several ADB sources. Choose one in the configuration's ADB source field.",
   "Choose a running Android device in the title bar or enter its serial in the configuration.": "Choose a running Android device in the title bar or enter its serial in the configuration.",
   "The title bar's device belongs to {source}, not {sourceParam}. Choose a device from that source or enter its serial.": "The title bar's device belongs to {source}, not {sourceParam}. Choose a device from that source or enter its serial.",
-  "The selected AVD '{name}' is not running. Start it or choose a running device in the title bar.": "The selected AVD '{name}' is not running. Start it or choose a running device in the title bar."
+  "The selected AVD '{name}' is not running. Start it or choose a running device in the title bar.": "The selected AVD '{name}' is not running. Start it or choose a running device in the title bar.",
+  "Loaded Scripts": "Loaded Scripts",
+  "Show Loaded Scripts": "Show Loaded Scripts",
+  "Filter loaded scripts": "Filter loaded scripts",
+  "No loaded scripts": "No loaded scripts",
+  "Cannot list loaded scripts": "Cannot list loaded scripts",
+  "Open a script the debugged page loaded, including blob and eval code": "Open a script the debugged page loaded, including blob and eval code"
 }

@@ -16601,5 +16601,11 @@
   "Device {serial} exists on several ADB sources. Choose one in the configuration's ADB source field.": "设备 {serial} 存在于多个 ADB 来源中。请在配置的 ADB 来源字段中选择一个。",
   "Choose a running Android device in the title bar or enter its serial in the configuration.": "请在标题栏中选择运行中的 Android 设备，或在配置中输入其序列号。",
   "The title bar's device belongs to {source}, not {sourceParam}. Choose a device from that source or enter its serial.": "标题栏中的设备属于 {source}，而不是 {sourceParam}。请选择该来源的设备或输入其序列号。",
-  "The selected AVD '{name}' is not running. Start it or choose a running device in the title bar.": "所选 AVD“{name}”未运行。请启动它，或在标题栏中选择运行中的设备。"
+  "The selected AVD '{name}' is not running. Start it or choose a running device in the title bar.": "所选 AVD“{name}”未运行。请启动它，或在标题栏中选择运行中的设备。",
+  "Loaded Scripts": "已加载的脚本",
+  "Show Loaded Scripts": "显示已加载的脚本",
+  "Filter loaded scripts": "筛选已加载的脚本",
+  "No loaded scripts": "没有已加载的脚本",
+  "Cannot list loaded scripts": "无法列出已加载的脚本",
+  "Open a script the debugged page loaded, including blob and eval code": "打开被调试页面加载的脚本，包括 Blob 和 eval 代码"
 }

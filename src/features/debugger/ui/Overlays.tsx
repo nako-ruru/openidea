@@ -19,7 +19,7 @@ import { basename, relativePath, useProject } from "@/platform/project";
 import { executeAction, getAction } from "@/platform/actions";
 import { editorPrefs } from "@/platform/editorSettings";
 import { monoFontFamily } from "@/platform/fonts";
-import type { AttachableProcess, ExceptionFilter, RunConfig, Variable } from "@/platform/ipc";
+import type { AttachableProcess, ExceptionFilter, LoadedSource, RunConfig, Variable } from "@/platform/ipc";
 import { maybeEditorService, notifications } from "@/workbench/contributions";
 import { promptInput } from "@/workbench/inputDialogs";
 import {
@@ -103,7 +103,8 @@ import { insertNewline } from "@codemirror/commands";
 import { pushHistory, readHistory } from "./expressionHistory";
 import styles from "./Overlays.module.css";
 import { isImeKey } from "@/platform/ime";
-import { tx, txPart, txTemplate, useT } from "@/platform/i18n";
+import { tx, txPart, txTemplate, useT, useTx } from "@/platform/i18n";
+import { loadedSourcePath } from "../js/loadedSources";
 
 export function DebuggerOverlays() {
   return (
@@ -114,6 +115,7 @@ export function DebuggerOverlays() {
       <MarkObjectDialog />
       <ConfigChooser />
       <TargetChooser />
+      <LoadedScriptsDialog />
       <AttachPopup />
       <CoreDumpDialog />
       <SmartStepChooser />
@@ -1571,6 +1573,80 @@ function TargetChooser() {
           </div>
         )}
       />
+    </Dialog>
+  );
+}
+
+// --- Loaded Scripts ----------------------------------------------------------------
+
+function LoadedScriptsDialog() {
+  const state = useOverlays((s) => s.loadedSources);
+  const tx = useTx();
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  if (!state) return null;
+  const close = () => {
+    setQuery("");
+    setError(null);
+    useOverlays.setState({ loadedSources: null });
+  };
+  const needle = query.trim().toLowerCase();
+  const shown = state.sources.filter((s) => {
+    if (!needle) return true;
+    return s.name.toLowerCase().includes(needle) || (s.url ?? s.path ?? "").toLowerCase().includes(needle);
+  });
+  const open = async (source: LoadedSource) => {
+    try {
+      const path = await loadedSourcePath(state.session, source);
+      close();
+      await maybeEditorService()?.openFile(path, { selection: { line: 0, col: 0 }, focus: true });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <Dialog
+      open
+      onClose={close}
+      title={tx("Loaded Scripts")}
+      width={720}
+      minHeight={360}
+      resizable="both"
+      aria-label={tx("Loaded Scripts")}
+      buttons={[{ label: "Cancel", role: "cancel", onClick: close }]}
+    >
+      <div className={styles.loadedScripts}>
+        <Input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={tx("Filter loaded scripts")}
+          aria-label={tx("Filter loaded scripts")}
+        />
+        {error && <div className={styles.loadedScriptsNote}>{error}</div>}
+        {shown.length > 0 ? (
+          <List
+            items={shown}
+            getKey={(s) => `${s.sourceReference}:${s.path ?? s.url ?? s.name}`}
+            defaultActiveIndex={0}
+            onActivate={(s) => void open(s)}
+            aria-label={tx("Loaded Scripts")}
+            className={styles.loadedScriptsList}
+            renderItem={(s) => (
+              <div className={styles.chooserRow}>
+                <Icon name={s.path ? "file-js" : "file-code"} size={14} />
+                <span className={styles.bpName}>{s.name}</span>
+                {(s.url ?? s.path) && (
+                  <span className={styles.bpDir} title={s.url ?? s.path ?? undefined}>
+                    {s.url ?? s.path}
+                  </span>
+                )}
+              </div>
+            )}
+          />
+        ) : (
+          <div className={styles.loadedScriptsNote}>{tx("No loaded scripts")}</div>
+        )}
+      </div>
     </Dialog>
   );
 }

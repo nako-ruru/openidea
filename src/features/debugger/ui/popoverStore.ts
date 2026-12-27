@@ -5,6 +5,7 @@ import type {
   AttachableProcess,
   DebugSessionId,
   FileMove,
+  LoadedSource,
   RunConfig,
   StepInTarget,
   StreamChainInfo,
@@ -35,6 +36,8 @@ interface OverlayState {
     options: TargetChoiceOption[];
     resolve: (key: string | null) => void;
   } | null;
+  /** Scripts the debugged page loaded, for the dialog that opens one in the editor. */
+  loadedSources: { session: DebugSessionId; sources: LoadedSource[] } | null;
   /** Attach to Process popup; `processes` is null while loading. */
   attach: {
     processes: AttachableProcess[] | null;
@@ -75,6 +78,7 @@ export const useOverlays = create<OverlayState>(() => ({
   breakpoints: null,
   chooser: null,
   targetChooser: null,
+  loadedSources: null,
   attach: null,
   smartStep: null,
   streamChooser: null,

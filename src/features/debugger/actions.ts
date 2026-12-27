@@ -68,6 +68,7 @@ import { captureHeap } from "./heap/heapState";
 import { stopRecording, traceStreamChain } from "./streams/streamState";
 import { isTracing, useStreamTrace } from "./streams/streamStore";
 import { startPageProfile, stopPageProfile } from "./js/profile";
+import { showLoadedScripts } from "./js/loadedSources";
 import { activeCapturedSnapshot, openHeapDump, saveHeapDump } from "./heap/heapDumpFiles";
 import { browserLaunch, browserLaunchConfig, browserUrl, installedDebugBrowser, isBrowserConfig } from "./browser";
 import { isAttachJsConfig, startAttachJs } from "./attachJs";
@@ -1007,6 +1008,16 @@ export function registerDebugActions(): () => void {
       keywords: ["profiler", "performance", "flame graph", "browser"],
       when: "debugPageProfiled",
       run: () => stopPageProfile(),
+    },
+    {
+      id: "debug.loadedScripts",
+      title: "Show Loaded Scripts",
+      description: "Open a script the debugged page loaded, including blob and eval code",
+      category: "Debug",
+      icon: "file-js",
+      keywords: ["sources", "runtime", "blob", "eval", "scripts", "browser"],
+      when: "debugHasLoadedScripts",
+      run: () => showLoadedScripts(),
     },
     {
       // The host opens dumps for a trusted project only (F21).
