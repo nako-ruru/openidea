@@ -176,7 +176,13 @@ pub async fn discover_cdp_targets(raw: &str) -> IdeResult<JsCdpDiscovery> {
             address.host, address.port
         )));
     }
-    let value: Value = response.json().await.map_err(|e| {
+    let body = response.text().await.map_err(|e| {
+        IdeError::unavailable(format!(
+            "CDP endpoint {}:{} returned an unreadable body: {e}",
+            address.host, address.port
+        ))
+    })?;
+    let value: Value = serde_json::from_str(&body).map_err(|e| {
         IdeError::unavailable(format!("CDP endpoint {}:{} returned invalid JSON: {e}", address.host, address.port))
     })?;
     let targets = parse_targets(&value, address.target_id.as_deref())?;

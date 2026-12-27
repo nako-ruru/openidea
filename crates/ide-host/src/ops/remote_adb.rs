@@ -490,6 +490,7 @@ impl RemoteAdb {
     /// (`127.0.0.1:<port>`) a CDP client connects to. A remote adb source's forward is tunnelled
     /// over SSH, keeping the same local port when it is free. The forward is removed when
     /// [`Self::webview_close`] is called or the project closes.
+    #[allow(clippy::too_many_arguments)]
     pub async fn webview_open(
         &self,
         host: &Host,
