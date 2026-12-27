@@ -5,10 +5,12 @@
 
 use crate::state::AppState;
 use ide_android::{
-    Adb, AdbEndpoint, AndroidDebugTarget, AndroidDevice, AndroidRunTargets, BootedSimulator, LogcatLine,
+    Adb, AdbEndpoint, AndroidDebugTarget, AndroidDevice, AndroidRunTargets, AndroidWebViewProcess,
+    BootedSimulator, LogcatLine,
 };
 use ide_command::desktop_command;
 use ide_core::{IdeError, IdeResult, RequestId};
+use ide_host::ops::webview::{AndroidWebViewEndpoint, JsCdpDiscovery, discover_cdp_targets};
 use ide_host::Project;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -362,6 +364,103 @@ pub async fn android_debug_stop(
         .await
 }
 
+/// Pages/targets exposed by a Chromium DevTools Protocol endpoint (`host:port`, `http(s)://…`
+/// or a `ws(s)://…/devtools/page/<id>` URL). Used by Attach JavaScript Debugger's CDP tab.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn js_cdp_targets(endpoint: String) -> IdeResult<JsCdpDiscovery> {
+    discover_cdp_targets(&endpoint).await
+}
+
+/// Running processes on `serial` (on its adb `source`) that expose a WebView DevTools socket.
+/// `filter` matches an application id and its sub-processes; empty lists every app.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_webview_processes(
+    state: State<'_, AppState>,
+    window: WebviewWindow,
+    request: RequestId,
+    serial: String,
+    source: String,
+    filter: Option<String>,
+) -> IdeResult<Vec<AndroidWebViewProcess>> {
+    let cancel = state.begin_request(request);
+    let result = async {
+        let (_, sdk, endpoint) = resolve_source(&state, &window, &source).await?;
+        let adb = Adb::with_sdk(sdk.as_deref(), endpoint)?;
+        blocking(move || ide_android::webview_processes_on(&adb, &serial, filter.as_deref().unwrap_or(""), &cancel))
+            .await
+    }
+    .await;
+    state.end_request(request);
+    result
+}
+
+/// Forwards a discovered WebView DevTools socket to a local port (through an SSH tunnel for a
+/// remote adb source) and returns that port plus the pages it exposes. The forward stays until
+/// [`android_webview_close`], a session end, or the project closes.
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_webview_open(
+    state: State<'_, AppState>,
+    window: WebviewWindow,
+    request: RequestId,
+    serial: String,
+    source: String,
+    socket: String,
+) -> IdeResult<AndroidWebViewEndpoint> {
+    let cancel = state.begin_request(request);
+    let result = async {
+        let project = state.project(window.label())?;
+        let sdk = ide_host::android_env::tools_sdk(&project);
+        let port = state
+            .host
+            .remote_adb
+            .webview_open(&state.host, &project, sdk.as_deref(), &source, &serial, &socket, &cancel)
+            .await?;
+        let opened: IdeResult<AndroidWebViewEndpoint> = async {
+            if cancel.is_cancelled() {
+                return Err(IdeError::cancelled());
+            }
+            let discovery = discover_cdp_targets(&format!("127.0.0.1:{port}")).await?;
+            if cancel.is_cancelled() {
+                return Err(IdeError::cancelled());
+            }
+            if discovery.targets.is_empty() {
+                return Err(IdeError::unavailable(
+                    "The WebView DevTools endpoint has no debuggable pages yet. Load a page in the app's WebView and try again.",
+                ));
+            }
+            Ok(AndroidWebViewEndpoint { port, targets: discovery.targets })
+        }
+        .await;
+        if opened.is_err() {
+            let _ = state.host.remote_adb.webview_close(&state.host, &project.root, port).await;
+        }
+        opened
+    }
+    .await;
+    state.end_request(request);
+    result
+}
+
+/// Removes the WebView forward/tunnel opened for local `port` ([`android_webview_open`]).
+#[desktop_command(trust = trusted)]
+#[tauri::command]
+#[specta::specta]
+pub async fn android_webview_close(
+    state: State<'_, AppState>,
+    window: WebviewWindow,
+    port: u16,
+) -> IdeResult<()> {
+    let project = state.project(window.label()).ok();
+    let root = project.as_ref().map(|p| p.root.clone()).unwrap_or_default();
+    state.host.remote_adb.webview_close(&state.host, &root, port).await
+}
+
 /// Booted iOS Simulators; always empty off macOS.
 #[desktop_command(trust = trusted)]
 #[tauri::command]
@@ -402,6 +501,10 @@ ide_command::desktop_domain!(
     android_uninstall,
     android_debug_start,
     android_debug_stop,
+    js_cdp_targets,
+    android_webview_processes,
+    android_webview_open,
+    android_webview_close,
     ios_booted_simulators,
     ios_simulator_log
 );

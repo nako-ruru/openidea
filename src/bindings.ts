@@ -600,6 +600,21 @@ export const commands = {
 	 *  after the user confirmed, when the installed app's signature or version blocks the install.
 	 */
 	androidUninstall: (serial: string, applicationId: string, source: string) => typedError<null, IdeError>(__TAURI_INVOKE("android_uninstall", { serial, applicationId, source })),
+	/**
+	 *  Removes the WebView forward/tunnel opened for local `port` ([`android_webview_open`]).
+	 */
+	androidWebviewClose: (port: number) => typedError<null, IdeError>(__TAURI_INVOKE("android_webview_close", { port })),
+	/**
+	 *  Forwards a discovered WebView DevTools socket to a local port (through an SSH tunnel for a
+	 *  remote adb source) and returns that port plus the pages it exposes. The forward stays until
+	 *  [`android_webview_close`], a session end, or the project closes.
+	 */
+	androidWebviewOpen: (request: RequestId, serial: string, source: string, socket: string) => typedError<AndroidWebViewEndpoint, IdeError>(__TAURI_INVOKE("android_webview_open", { request, serial, source, socket })),
+	/**
+	 *  Running processes on `serial` (on its adb `source`) that expose a WebView DevTools socket.
+	 *  `filter` matches an application id and its sub-processes; empty lists every app.
+	 */
+	androidWebviewProcesses: (request: RequestId, serial: string, source: string, filter: string | null) => typedError<AndroidWebViewProcess[], IdeError>(__TAURI_INVOKE("android_webview_processes", { request, serial, source, filter })),
 	appBuildInfo: () => __TAURI_INVOKE<BuildInfo>("app_build_info"),
 	/**  A window vetoed the quit (user cancelled its unsaved-changes prompt). */
 	appCancelQuit: () => __TAURI_INVOKE<void>("app_cancel_quit"),
@@ -1660,6 +1675,11 @@ export const commands = {
 	jdkDownloadVendors: () => __TAURI_INVOKE<JdkVendor[]>("jdk_download_vendors"),
 	/**  The Java version the window's jdtls needs; `None` while it isn't installed or doesn't tell. */
 	jdtlsRequiredJava: () => typedError<number | null, IdeError>(__TAURI_INVOKE("jdtls_required_java")),
+	/**
+	 *  Pages/targets exposed by a Chromium DevTools Protocol endpoint (`host:port`, `http(s)://…`
+	 *  or a `ws(s)://…/devtools/page/<id>` URL). Used by Attach JavaScript Debugger's CDP tab.
+	 */
+	jsCdpTargets: (endpoint: string) => typedError<JsCdpDiscovery, IdeError>(__TAURI_INVOKE("js_cdp_targets", { endpoint })),
 	/**
 	 *  Checks `url` and `token` against the server and saves them. A `?token=` in the URL
 	 *  (as JupyterLab prints it) is used when `token` is empty.
@@ -7593,6 +7613,21 @@ export type AndroidVariant = {
 	buildType: string,
 	/**  One flavor per dimension, in dimension order. */
 	flavors: string[],
+};
+
+/**  The endpoint an Android WebView was forwarded to, with the pages it exposes. */
+export type AndroidWebViewEndpoint = {
+	port: number,
+	targets: JsCdpTarget[],
+};
+
+/**  One running app process that exposes a WebView DevTools socket. */
+export type AndroidWebViewProcess = {
+	pid: number,
+	/**  The app process name (`com.example.app` or `com.example.app:webview`), else `pid <pid>`. */
+	process: string,
+	/**  The abstract socket name without its leading `@`. */
+	socket: string,
 };
 
 export type AppInfo = {
@@ -16082,6 +16117,22 @@ export type JetBrainsSettings = {
 	 *  `installed.txt` and `disabled_plugins.txt` (plugin ids, one per line).
 	 */
 	files: { [key in string]: string },
+};
+
+export type JsCdpDiscovery = {
+	address: string,
+	port: number,
+	targets: JsCdpTarget[],
+};
+
+/**  One debuggable page/target from a CDP endpoint's `/json/list`. */
+export type JsCdpTarget = {
+	id: string,
+	title: string,
+	url: string,
+	/**  Chromium target type (`page`, `webview`, `iframe`, …). */
+	kind: string,
+	webSocketDebuggerUrl: string | null,
 };
 
 /**  The script frame that made a request, where the browser ran it (0-based line and column). */

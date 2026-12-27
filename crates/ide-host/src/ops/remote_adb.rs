@@ -124,6 +124,16 @@ struct DebugTunnel {
     remote_port: u16,
 }
 
+/// A WebView DevTools forward on the selected adb server, and the SSH tunnel to it when the
+/// adb server is on a remote source.
+struct WebViewTunnel {
+    tunnel: Option<Tunnel>,
+    adb: Adb,
+    ssh_id: Option<String>,
+    serial: String,
+    remote_port: u16,
+}
+
 /// A deferred debug launch that has handed out its local port, waiting for the debug adapter
 /// to connect before it starts the app and opens the JDWP forward.
 struct PendingDebug {
@@ -204,6 +214,7 @@ impl Drop for AndroidLaunchGate {
 pub struct RemoteAdb {
     tunnels: Arc<tokio::sync::Mutex<HashMap<(PathBuf, String), RemoteTunnel>>>,
     debug: Arc<tokio::sync::Mutex<HashMap<(PathBuf, u16), DebugTunnel>>>,
+    webviews: Arc<tokio::sync::Mutex<HashMap<(PathBuf, u16), WebViewTunnel>>>,
     pending: Arc<tokio::sync::Mutex<HashMap<(PathBuf, u16), PendingDebug>>>,
     gates: Arc<StdMutex<HashMap<LaunchKey, Vec<Arc<LaunchGateInner>>>>>,
 }
@@ -475,6 +486,78 @@ impl RemoteAdb {
         ide_android::debug_stop_on(&adb, serial, app, port)
     }
 
+    /// Starts a WebView DevTools forward for `socket` on `serial` and returns the local port
+    /// (`127.0.0.1:<port>`) a CDP client connects to. A remote adb source's forward is tunnelled
+    /// over SSH, keeping the same local port when it is free. The forward is removed when
+    /// [`Self::webview_close`] is called or the project closes.
+    pub async fn webview_open(
+        &self,
+        host: &Host,
+        project: &Project,
+        sdk: Option<&Path>,
+        source: &str,
+        serial: &str,
+        socket: &str,
+        cancel: &CancellationToken,
+    ) -> IdeResult<u16> {
+        let spec = spec_for_source(project, source)?;
+        let endpoint = self.endpoint_for_source(host, project, source).await?;
+        let adb = Adb::with_sdk(sdk, endpoint)?;
+        let remote_port = {
+            let adb = adb.clone();
+            let serial = serial.to_owned();
+            let socket = socket.to_owned();
+            let cancel = cancel.clone();
+            tokio::task::spawn_blocking(move || ide_android::webview_forward_on(&adb, &serial, &socket, &cancel))
+                .await
+                .map_err(|e| IdeError::internal(e.to_string()))??
+        };
+        let (tunnel, ssh_id) = match &spec {
+            Some(spec) => {
+                let session = match host.ssh.session(&spec.ssh_id).await {
+                    Ok(session) => session,
+                    Err(e) => {
+                        remove_webview_forward(adb, serial.to_owned(), remote_port).await;
+                        return Err(e);
+                    }
+                };
+                let tunnel = match Tunnel::listen_on(session, Some(remote_port), &spec.host, remote_port).await {
+                    Ok(tunnel) => tunnel,
+                    Err(e) => {
+                        remove_webview_forward(adb, serial.to_owned(), remote_port).await;
+                        host.ssh.release(&spec.ssh_id);
+                        return Err(e);
+                    }
+                };
+                (Some(tunnel), Some(spec.ssh_id.clone()))
+            }
+            None => (None, None),
+        };
+        let local_port = tunnel.as_ref().map(Tunnel::port).unwrap_or(remote_port);
+        let entry = WebViewTunnel {
+            tunnel,
+            adb,
+            ssh_id,
+            serial: serial.to_owned(),
+            remote_port,
+        };
+        let replaced = self.webviews.lock().await.insert((project.root.clone(), local_port), entry);
+        if let Some(old) = replaced {
+            close_webview_tunnel(&host.ssh, old).await;
+        }
+        Ok(local_port)
+    }
+
+    /// Undoes [`Self::webview_open`] for `local_port`: removes the adb forward and closes its
+    /// SSH tunnel. Unknown ports are ignored (already closed or the app was uninstalled).
+    pub async fn webview_close(&self, host: &Host, root: &Path, local_port: u16) -> IdeResult<()> {
+        let removed = self.webviews.lock().await.remove(&(root.to_path_buf(), local_port));
+        if let Some(entry) = removed {
+            close_webview_tunnel(&host.ssh, entry).await;
+        }
+        Ok(())
+    }
+
     /// Closes every tunnel and JDWP forward of the project at `root` (last window closed or
     /// adb source settings changed).
     pub async fn close_project(&self, ssh: &SshManager, root: &Path) {
@@ -534,6 +617,15 @@ impl RemoteAdb {
             if let Some(ssh_id) = entry.ssh_id {
                 ssh.release(&ssh_id);
             }
+        }
+        let webviews: Vec<WebViewTunnel> = {
+            let mut map = self.webviews.lock().await;
+            let keys: Vec<(PathBuf, u16)> =
+                map.keys().filter(|(root, _)| only.is_none_or(|only| root.as_path() == only)).cloned().collect();
+            keys.into_iter().filter_map(|key| map.remove(&key)).collect()
+        };
+        for entry in webviews {
+            close_webview_tunnel(ssh, entry).await;
         }
         let main: Vec<RemoteTunnel> = {
             let mut tunnels = self.tunnels.lock().await;
@@ -674,6 +766,24 @@ async fn cleanup_debug(adb: Adb, serial: String, app: String, remote_port: u16) 
         let _ = ide_android::debug_stop_on(&adb, &serial, &app, remote_port);
     })
     .await;
+}
+
+async fn remove_webview_forward(adb: Adb, serial: String, remote_port: u16) {
+    let _ = tokio::task::spawn_blocking(move || {
+        ide_android::webview_forward_remove_on(&adb, &serial, remote_port);
+    })
+    .await;
+}
+
+async fn close_webview_tunnel(ssh: &SshManager, entry: WebViewTunnel) {
+    let WebViewTunnel { tunnel, adb, ssh_id, serial, remote_port } = entry;
+    remove_webview_forward(adb, serial, remote_port).await;
+    if let Some(tunnel) = tunnel {
+        tunnel.close().await;
+    }
+    if let Some(ssh_id) = ssh_id {
+        ssh.release(&ssh_id);
+    }
 }
 
 async fn start_remote_adb(session: &ide_ssh::Session, spec: &Spec) -> IdeResult<()> {

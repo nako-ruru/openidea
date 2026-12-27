@@ -113,6 +113,7 @@ export function DebuggerOverlays() {
       <EvaluateDialog />
       <MarkObjectDialog />
       <ConfigChooser />
+      <TargetChooser />
       <AttachPopup />
       <CoreDumpDialog />
       <SmartStepChooser />
@@ -1532,6 +1533,41 @@ function ConfigChooser() {
             <Icon name="debug" size={14} />
             <span className={styles.bpName}>{c.name}</span>
             <span className={styles.bpDir}>{c.debugAdapter}</span>
+          </div>
+        )}
+      />
+    </Dialog>
+  );
+}
+
+// --- Attach JavaScript Debugger target chooser -----------------------------------------
+
+function TargetChooser() {
+  const state = useOverlays((s) => s.targetChooser);
+  if (!state) return null;
+  const pick = (key: string | null) => state.resolve(key);
+  return (
+    <Dialog
+      open
+      onClose={() => pick(null)}
+      title={state.title}
+      width={560}
+      position="top"
+      aria-label={state.title}
+      buttons={[{ label: "Cancel", role: "cancel", onClick: () => pick(null) }]}
+    >
+      <List
+        items={state.options}
+        getKey={(o) => o.key}
+        defaultActiveIndex={0}
+        onActivate={(o) => pick(o.key)}
+        aria-label={state.title}
+        className={styles.chooser}
+        renderItem={(o) => (
+          <div className={styles.chooserRow}>
+            <Icon name="browser-chrome" size={14} />
+            <span className={styles.bpName}>{o.label}</span>
+            {o.detail && <span className={styles.bpDir}>{o.detail}</span>}
           </div>
         )}
       />

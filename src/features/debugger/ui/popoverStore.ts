@@ -17,11 +17,24 @@ export interface InlineStepTarget {
   to: number;
 }
 
+/** One row of the debugger's target chooser (Android WebView process or page). */
+export interface TargetChoiceOption {
+  key: string;
+  label: string;
+  detail?: string;
+}
+
 interface OverlayState {
   popover: { path: string; id: string; x: number; y: number; focusLog: boolean } | null;
   evaluate: { expression: string } | null;
   breakpoints: { path?: string; id?: string } | null;
   chooser: { configs: RunConfig[] } | null;
+  /** Attach JavaScript Debugger target chooser; `resolve` gets the picked key or null. */
+  targetChooser: {
+    title: string;
+    options: TargetChoiceOption[];
+    resolve: (key: string | null) => void;
+  } | null;
   /** Attach to Process popup; `processes` is null while loading. */
   attach: {
     processes: AttachableProcess[] | null;
@@ -61,6 +74,7 @@ export const useOverlays = create<OverlayState>(() => ({
   evaluate: null,
   breakpoints: null,
   chooser: null,
+  targetChooser: null,
   attach: null,
   smartStep: null,
   streamChooser: null,

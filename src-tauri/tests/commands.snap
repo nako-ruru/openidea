@@ -185,6 +185,9 @@ android_run_targets                          trusted            desktop      bin
 android_sdk_status                           always             project_host bindings async
 android_stop_emulator                        trusted            desktop      bindings async
 android_uninstall                            trusted            desktop      bindings async
+android_webview_close                        trusted            desktop      bindings async
+android_webview_open                         trusted            desktop      bindings async
+android_webview_processes                    trusted            desktop      bindings async
 app_build_info                               always             desktop      bindings sync
 app_cancel_quit                              always             desktop      bindings sync
 app_check_update                             always             desktop      bindings async
@@ -572,6 +575,7 @@ jdk_download_location                        always             project_host bin
 jdk_download_releases                        always             project_host bindings async
 jdk_download_vendors                         always             project_host bindings sync
 jdtls_required_java                          always             project_host bindings async
+js_cdp_targets                               trusted            desktop      bindings async
 jupyter_server_add                           trusted            project_host bindings async
 jupyter_server_remove                        always             project_host bindings sync
 jupyter_servers                              trusted            project_host bindings async

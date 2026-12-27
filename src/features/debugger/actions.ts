@@ -70,6 +70,7 @@ import { isTracing, useStreamTrace } from "./streams/streamStore";
 import { startPageProfile, stopPageProfile } from "./js/profile";
 import { activeCapturedSnapshot, openHeapDump, saveHeapDump } from "./heap/heapDumpFiles";
 import { browserLaunch, browserLaunchConfig, browserUrl, installedDebugBrowser, isBrowserConfig } from "./browser";
+import { isAttachJsConfig, startAttachJs } from "./attachJs";
 import { warnPinnedFlutterDevice } from "@/workbench/flutterDevices";
 import { DEVTOOLS_WINDOWS, devToolsUrl, refreshDevTools, WIDGET_PREVIEW_WINDOW } from "./flutter/devTools";
 import { debugUnsupportedReason, launchConfigFor, withEnvFiles } from "./launch";
@@ -497,6 +498,10 @@ async function startConfig(arg: unknown) {
       : null;
   if (!pluginConfig && isRemoteConfig(config)) {
     await startRemote(config, root, show);
+    return;
+  }
+  if (!pluginConfig && isAttachJsConfig(config)) {
+    await startAttachJs(config, root, show);
     return;
   }
   if (!pluginConfig && isBrowserConfig(config)) {

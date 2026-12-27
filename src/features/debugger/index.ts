@@ -55,6 +55,7 @@ import {
 import { moveBreakpointPopover, useOverlays } from "./ui/popoverStore";
 import { REMOTE_TYPES } from "./remote";
 import { jsBrowserType } from "./browser";
+import { attachJsType } from "./attachJs";
 import { forgetInstances } from "./memory/instancesState";
 import { forgetHeapCapture, forgetHeapOnProjectChange } from "./heap/heapState";
 import { heapEditorKind } from "./heap/heapEditorKind";
@@ -74,6 +75,7 @@ const useAnyOverlay = () =>
         s.evaluate ||
         s.breakpoints ||
         s.chooser ||
+        s.targetChooser ||
         s.attach ||
         s.smartStep ||
         s.streamChooser ||
@@ -116,6 +118,7 @@ export function activate(): () => void {
     // Remote JVM Debug, Go Remote, …: Run/Debug Configurations › Add New Configuration.
     ...REMOTE_TYPES.map(registerRunConfigType),
     registerRunConfigType(jsBrowserType),
+    registerRunConfigType(attachJsType),
     registerToolWindow({
       id: "debug",
       title: "Debug",
