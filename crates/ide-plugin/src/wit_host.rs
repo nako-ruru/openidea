@@ -2098,6 +2098,52 @@ impl invocation::HostInvocation for StoreData {
             .unwrap_or_default())
     }
 
+    fn diff(&mut self, _this: Resource<InvocationRes>) -> wasmtime::Result<Option<invocation::DiffContext>> {
+        if self.require(Capability::VcsRead).is_err() || self.host.require_api("invocation.diff", 28).is_err() {
+            return Ok(None);
+        }
+        let Some(context) = self.invocation.diff.as_ref() else {
+            return Ok(None);
+        };
+        fn side(side: &crate::DiffSide) -> invocation::DiffSide {
+            match side {
+                crate::DiffSide::Rev { rev, path } => invocation::DiffSide::Rev(invocation::DiffRevision {
+                    rev: rev.clone(),
+                    path: path.clone(),
+                }),
+                crate::DiffSide::Worktree => invocation::DiffSide::Worktree,
+                crate::DiffSide::File { path } => invocation::DiffSide::File(path.clone()),
+                crate::DiffSide::Absent => invocation::DiffSide::Absent,
+                crate::DiffSide::Unavailable => invocation::DiffSide::Unavailable,
+            }
+        }
+        fn file(file: &crate::DiffFileContext) -> invocation::DiffFileContext {
+            invocation::DiffFileContext {
+                path: file.path.clone(),
+                repository: file.repository.clone(),
+                left: side(&file.left),
+                middle: file.middle.as_ref().map(side),
+                right: side(&file.right),
+            }
+        }
+        let context_file = file(&context.file);
+        let lines = |ranges: &[crate::DiffLineRange]| {
+            ranges.iter().map(|r| invocation::DiffLineRange { first: r.first, last: r.last }).collect()
+        };
+        let ranges = |ranges: &crate::DiffRanges| invocation::DiffRanges {
+            left: lines(&ranges.left),
+            middle: lines(&ranges.middle),
+            right: lines(&ranges.right),
+        };
+        Ok(Some(invocation::DiffContext {
+            scope: context.scope.clone(),
+            file: context_file,
+            selection: ranges(&context.selection),
+            hunk: ranges(&context.hunk),
+            files: context.files.iter().map(file).collect(),
+        }))
+    }
+
     fn drop(&mut self, rep: Resource<InvocationRes>) -> wasmtime::Result<()> {
         // Owned by the host for the duration of the call.
         let _ = rep;
@@ -6315,6 +6361,7 @@ impl bindings::openidea::plugin::agents::Host for StoreData {
         let fork = task.fork.as_ref().map(|f| (f.session_id.as_str(), Path::new(&f.cwd)));
         Ok(self.host.start_agent_task(&client, &task.provider, &task.prompt, fork).map_err(to_wit))
     }
+
     fn usage_limits(&mut self, provider: String) -> Fallible<Vec<bindings::openidea::plugin::agents::UsageLimit>> {
         if let Err(e) = self.host.require_api("agents.usage-limits", 24) {
             return Ok(Err(to_wit(e)));

@@ -120,6 +120,7 @@ it("does not cancel a completed command when the caller later aborts", async () 
     paths: [],
     settingsScope: null,
     commandChain: null,
+    diff: null,
     request: expect.any(Number),
   });
 });
@@ -137,6 +138,7 @@ it("passes a null request for ordinary command callers without a signal", async 
     paths: [],
     settingsScope: null,
     commandChain: null,
+    diff: null,
     request: null,
   });
 });

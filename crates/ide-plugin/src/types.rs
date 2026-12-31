@@ -47,8 +47,54 @@ pub struct Invocation {
     pub selected_paths: Vec<PathBuf>,
     /// Git menu selection captured by the invoking workbench.
     pub git_action: Option<GitActionContext>,
+    pub diff: Option<DiffContext>,
     /// A destructive MCP tool call the user confirmed (or lets run without confirmation).
     pub confirmed_tool_call: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum DiffSide {
+    Rev { rev: String, path: Option<String> },
+    Worktree,
+    File { path: String },
+    Absent,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffLineRange {
+    pub first: u32,
+    pub last: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffFileContext {
+    pub path: String,
+    pub repository: Option<String>,
+    pub left: DiffSide,
+    pub middle: Option<DiffSide>,
+    pub right: DiffSide,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffRanges {
+    pub left: Vec<DiffLineRange>,
+    pub middle: Vec<DiffLineRange>,
+    pub right: Vec<DiffLineRange>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffContext {
+    pub scope: String,
+    pub file: DiffFileContext,
+    pub selection: DiffRanges,
+    pub hunk: DiffRanges,
+    pub files: Vec<DiffFileContext>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]

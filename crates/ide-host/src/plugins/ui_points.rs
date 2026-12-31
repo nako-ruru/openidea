@@ -183,10 +183,11 @@ const CHANGES_CONTEXT_MENU: &str = "changes.context";
 /// Context menu of the changed files list in Git Log and File History (API 1.26).
 const GIT_LOG_CHANGES_CONTEXT_MENU: &str = "git.log.changes.context";
 const RENDERED_DOC_MENU: &str = "renderedDoc.context";
+const DIFF_CONTEXT_MENU: &str = "diff.context";
 /// The Maven and Gradle tool windows' context menus and toolbars: the command gets the selected
 /// nodes and their projects (API 1.26).
 const BUILD_TOOL_MENUS: [&str; 4] = ["maven.context", "maven.toolbar", "gradle.context", "gradle.toolbar"];
-const MENU_IDS: [&str; 29] = [
+const MENU_IDS: [&str; 30] = [
     "editor.context",
     "projectView.context",
     "editorTab.context",
@@ -212,6 +213,7 @@ const MENU_IDS: [&str; 29] = [
     CHANGES_CONTEXT_MENU,
     GIT_LOG_CHANGES_CONTEXT_MENU,
     RENDERED_DOC_MENU,
+    DIFF_CONTEXT_MENU,
     BUILD_TOOL_MENUS[0],
     BUILD_TOOL_MENUS[1],
     BUILD_TOOL_MENUS[2],
@@ -347,6 +349,14 @@ pub(super) fn menu(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     declared_command(pkg, MENUS, &d.command)?;
     if d.menu == RENDERED_DOC_MENU {
         pkg.manifest.needs_api("contributes.menus: renderedDoc.context", 25)?;
+    }
+    if d.menu == DIFF_CONTEXT_MENU {
+        pkg.manifest.needs_api("contributes.menus: diff.context", 28)?;
+        if !pkg.manifest.capabilities.required.contains(&ide_extension::Capability::VcsRead)
+            && !pkg.manifest.capabilities.optional.contains(&ide_extension::Capability::VcsRead)
+        {
+            return Err("contributes.menus: diff.context requires the vcs.read capability".into());
+        }
     }
     if ["editor.title", "mainToolbar", "problems.context", "searchResults.context"].contains(&d.menu.as_str()) {
         pkg.manifest.needs_api("contributes.menus: language workbench menus", 4)?;

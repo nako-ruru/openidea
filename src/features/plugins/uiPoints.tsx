@@ -59,6 +59,7 @@ import {
   textEditorWrapperFor,
   useTextEditorWrappers,
   type ContextMenuId,
+  type DiffContext,
   type ContributedCommitProblem,
   type ProjectViewMenuContext,
   type RenderedDocMenuContext,
@@ -161,6 +162,7 @@ interface MenuDecl {
     | "runConsole.toolbar"
     | "customEditor.toolbar"
     | "renderedDoc.context"
+    | "diff.context"
     | "maven.context"
     | "maven.toolbar"
     | "gradle.context"
@@ -185,6 +187,8 @@ const CONTEXT_MENUS: Record<string, ContextMenuId> = {
   "git.log.changes.context": "gitLogChanges",
   openIn: "openIn",
   "renderedDoc.context": "renderedDoc",
+  // The diff menu gets its own captured context below, not an editor resource menu.
+  "diff.context": "diff",
 };
 
 /** Menus whose entry is tied to a file, so their `when` can test the resource keys. */
@@ -240,16 +244,24 @@ export function pluginMenuItems(
   dirs?: readonly boolean[],
   projectView?: ProjectViewMenuContext,
   renderedDoc?: RenderedDocMenuContext,
+  diff?: DiffContext,
 ): MenuItem[] {
+  if (menu === "diff" && !diff) return [];
   if ((menu === "changes" || menu === "gitLogChanges") && !paths.length) return [];
   const out: MenuItem[] = [];
   const groups = new Map<string, MenuItem[]>();
   const resource = RESOURCE_MENUS.has(menu) ? resourceWhenContext(paths, dirs) : undefined;
   const evalCtx =
-    resource || projectView || renderedDoc
+    resource || projectView || renderedDoc || diff
       ? {
           ...getContext(),
           ...resource,
+          ...(diff && {
+            diffHasSelection: Object.values(diff.selection).some((ranges) => ranges.length > 0),
+            diffHasHunk: Object.values(diff.hunk).some((ranges) => ranges.length > 0),
+            diffHasChange: diff.files.length > 0,
+            diffScope: diff.scope,
+          }),
           ...(renderedDoc && {
             editorRenderedDoc: true,
             editorRenderedDocTranslated: renderedDoc.translated,
@@ -268,11 +280,13 @@ export function pluginMenuItems(
     // The editor menu runs with the focused editor; rendered documentation and the
     // others get the menu's context as their command argument.
     const arg =
-      menu === "renderedDoc" && renderedDoc
-        ? JSON.stringify(renderedDoc)
-        : decl.projectViewContext && projectView
-          ? { projectView, paths: [...paths] }
-          : { path: paths[0], paths: [...paths], ...(position ?? {}) };
+      diff
+        ? { pluginDiffContext: diff }
+        : menu === "renderedDoc" && renderedDoc
+          ? JSON.stringify(renderedDoc)
+          : decl.projectViewContext && projectView
+            ? { projectView, paths: [...paths] }
+            : { path: paths[0], paths: [...paths], ...(position ?? {}) };
     addGrouped(out, groups, pluginId, decl.submenu, {
       kind: "action",
       action,
@@ -1114,6 +1128,7 @@ export function startViewUi(
         "searchResults",
         "openIn",
         "renderedDoc",
+        "diff",
       ],
       order: 90,
       virtualProjectFolders: true,
@@ -1125,6 +1140,7 @@ export function startViewUi(
           ctx.dirs,
           menu === "projectView" ? ctx.projectView : undefined,
           menu === "renderedDoc" ? ctx.renderedDoc : undefined,
+          menu === "diff" ? ctx.diff : undefined,
         );
         const path = ctx.paths[0];
         if ((menu === "projectView" || menu === "editorTab") && path && !ctx.dirs?.[0]) {

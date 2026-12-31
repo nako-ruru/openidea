@@ -767,11 +767,12 @@ export async function runPluginCommand(
   arg: string | null = null,
   paths: string[] = [],
   gitAction?: GitActionContext,
+  diff?: import("@/bindings").DiffContext,
 ) {
   const title = commandTitle(pluginId, commandId);
   try {
     if (gitAction) return await pluginsBackend().runGitCommand(pluginId, commandId, gitAction, editorContext());
-    return await pluginsBackend().runCommand(pluginId, commandId, arg, editorContext(), paths);
+    return await pluginsBackend().runCommand(pluginId, commandId, arg, editorContext(), paths, undefined, undefined, undefined, diff);
   } catch (e) {
     await refreshPlugins();
     const status = usePlugins.getState().plugins.find((p) => p.id === pluginId)?.status;

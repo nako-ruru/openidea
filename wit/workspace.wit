@@ -233,6 +233,37 @@ interface invocation {
         /// First line (subject) of the commit message.
         subject: string,
     }
+    record diff-revision { rev: string, path: option<string> }
+    /// The location of a text comparison side, without document contents (API 1.28).
+    variant diff-side {
+        rev(diff-revision),
+        worktree,
+        file(string),
+        absent,
+        unavailable,
+    }
+    record diff-file-context {
+        path: string,
+        repository: option<string>,
+        left: diff-side,
+        middle: option<diff-side>,
+        right: diff-side,
+    }
+    /// Inclusive, zero-based lines in a diff side.
+    record diff-line-range { first: u32, last: u32 }
+    record diff-ranges {
+        left: list<diff-line-range>,
+        middle: list<diff-line-range>,
+        right: list<diff-line-range>,
+    }
+    /// The diff and click-time line mappings supplied by a diff context menu.
+    record diff-context {
+        scope: string,
+        file: diff-file-context,
+        selection: diff-ranges,
+        hunk: diff-ranges,
+        files: list<diff-file-context>,
+    }
 
     resource invocation {
         /// The window's project.
@@ -251,6 +282,8 @@ interface invocation {
         /// Selected Git commits of a `git.log.context` command, in display order
         /// (newest first). Empty for other surfaces or without `vcs.read` (API 1.26).
         git-action-commits: func() -> list<git-action-commit>;
+        /// Click-time diff context, available only to `diff.context` commands with `vcs.read` (API 1.28).
+        diff: func() -> option<diff-context>;
     }
 }
 

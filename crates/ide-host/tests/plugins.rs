@@ -454,6 +454,7 @@ impl Fixture {
             selected_paths: Vec::new(),
             global_settings: false,
             git_action: None,
+            diff: None,
             confirmed_tool_call: false,
         }
     }
@@ -7166,6 +7167,7 @@ fn view_message_follows_the_invoking_window() {
         selected_paths: Vec::new(),
         global_settings: false,
         git_action: None,
+        diff: None,
         confirmed_tool_call: false,
     };
     f.host.view_event("jobs", "jobs", ide_plugin::ViewEvent::Message { text: "tick".into() }, background).unwrap();

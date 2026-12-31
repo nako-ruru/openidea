@@ -115,6 +115,7 @@ export interface PluginsBackend {
     commandChain?: string[],
     /** Aborting rejects the call and cancels that backend request. */
     signal?: AbortSignal,
+    diff?: import("@/bindings").DiffContext | null,
   ): Promise<string | null>;
   runGitCommand(
     pluginId: string,
@@ -358,7 +359,7 @@ export const tauriPluginsBackend: PluginsBackend = {
       signal.removeEventListener("abort", cancel);
     }
   },
-  runCommand: async (pluginId, commandId, arg, editor, paths, settingsScope, commandChain, signal) => {
+  runCommand: async (pluginId, commandId, arg, editor, paths, settingsScope, commandChain, signal, diff) => {
     signal?.throwIfAborted();
     const request = signal ? nextRequestId() : null;
     const run = () =>
@@ -371,6 +372,7 @@ export const tauriPluginsBackend: PluginsBackend = {
           paths,
           settingsScope ?? null,
           commandChain ?? null,
+          diff ?? null,
           request,
         ),
       );

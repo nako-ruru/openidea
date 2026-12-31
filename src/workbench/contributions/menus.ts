@@ -108,7 +108,8 @@ export type ContextMenuId =
   | "new"
   | "copyPath"
   | "copyPasteSpecial"
-  | "renderedDoc";
+  | "renderedDoc"
+  | "diff";
 
 /**
  * Entries of open menu slots: the native main menu's (src-tauri/src/menu.rs
@@ -174,6 +175,29 @@ export interface MenuGroupContext {
   input?: EditorInput;
   /** Rendered documentation menu: the right-clicked doc comment. */
   renderedDoc?: RenderedDocMenuContext;
+  diff?: DiffContext;
+}
+
+export interface DiffFileContext {
+  path: string;
+  repository: string | null;
+  left: import("@/bindings").DiffSide;
+  middle: import("@/bindings").DiffSide | null;
+  right: import("@/bindings").DiffSide;
+}
+
+export interface DiffRanges {
+  left: import("@/bindings").DiffLineRange[];
+  middle: import("@/bindings").DiffLineRange[];
+  right: import("@/bindings").DiffLineRange[];
+}
+
+export interface DiffContext {
+  scope: "selection" | "hunk" | "file" | "change";
+  file: DiffFileContext;
+  selection: DiffRanges;
+  hunk: DiffRanges;
+  files: DiffFileContext[];
 }
 
 /** A doc comment rendered in the editor, as the rendered documentation menu names it. */

@@ -3566,6 +3566,7 @@ impl PluginHost {
             global_settings: false,
             command_chain: Vec::new(),
             git_action: None,
+            diff: None,
             confirmed_tool_call: false,
         };
         let mailbox_key = (client.clone(), invocation.workspace_root.clone());

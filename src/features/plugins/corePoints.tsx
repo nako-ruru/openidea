@@ -304,6 +304,20 @@ export function defineCoreUiPoints(): () => void {
               await runPluginCommand(pluginId, decl.id, null, [], arg.gitAction);
               return;
             }
+            if (arg && typeof arg === "object" && "pluginDiffContext" in arg) {
+              const value = (arg as { pluginDiffContext?: unknown }).pluginDiffContext;
+              if (value && typeof value === "object") {
+                await runPluginCommand(
+                  pluginId,
+                  decl.id,
+                  null,
+                  [],
+                  undefined,
+                  value as import("@/bindings").DiffContext,
+                );
+                return;
+              }
+            }
             // Never use a retained Project selection after focus moves to the editor.
             const [path, paths] = commandArgs(
               arg ??

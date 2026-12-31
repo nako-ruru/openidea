@@ -9,7 +9,7 @@ use crate::Host;
 use crate::ops::blocking;
 use ide_command::command;
 use ide_core::{DocId, IdeError, IdeResult, Range, RequestId};
-use ide_plugin::{GitActionContext, Invocation, ProviderDocument, SyntaxDecorationBatch, SyntaxNodeSnapshot};
+use ide_plugin::{DiffContext, GitActionContext, Invocation, ProviderDocument, SyntaxDecorationBatch, SyntaxNodeSnapshot};
 use ide_workspace::settings::SettingsScope;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -69,9 +69,28 @@ pub async fn plugin_run_command(
     paths: Option<Vec<PathBuf>>,
     settings_scope: Option<SettingsScope>,
     command_chain: Option<Vec<String>>,
+    diff: Option<DiffContext>,
     request: Option<RequestId>,
 ) -> IdeResult<Option<String>> {
     let plugins = plugins.clone();
+    if let Some(diff) = &diff {
+        let mut files = std::iter::once(&diff.file).chain(diff.files.iter());
+        if files.any(|file| {
+            file.repository.as_ref().is_some_and(|repository| {
+                if !PathBuf::from(&file.path).starts_with(repository) {
+                    return true;
+                }
+                std::iter::once(&file.left).chain(file.middle.iter()).chain(std::iter::once(&file.right)).any(|side| {
+                    match side {
+                        ide_plugin::DiffSide::Rev { path: Some(path), .. } => !PathBuf::from(path).starts_with(repository),
+                        _ => false,
+                    }
+                })
+            })
+        }) {
+            return Err(IdeError::invalid("Diff paths must be within their captured repository"));
+        }
+    }
     let invocation = Invocation {
         command_chain: command_chain.unwrap_or_default(),
         client: Some(window.to_owned()),
@@ -80,6 +99,7 @@ pub async fn plugin_run_command(
         selected_paths: paths.unwrap_or_default(),
         global_settings: matches!(settings_scope, Some(SettingsScope::Global)),
         git_action: None,
+        diff,
         confirmed_tool_call: false,
     };
     let cancel = request.map(|id| host.begin_project_read_request(window, id));

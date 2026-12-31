@@ -173,7 +173,8 @@ import {
   toggleFileInclusion,
   type FileInclusion,
 } from "./hunkInclusion";
-import { unifiedCommitLines, unifiedCommitSelection } from "./unifiedCommitLines";
+import { unifiedCommitLines, unifiedCommitSelection, unifiedOriginalLine } from "./unifiedCommitLines";
+import { diffMenuItems, diffSelection } from "./diffMenu";
 import { boundaryLine, unifiedLineNumbers } from "./unifiedLineNumbers";
 import { hunksOverlapping } from "./hunks";
 import { requireDisplayedText, staleDiff, writeIndexChunk } from "./stagingDiffEdits";
@@ -530,6 +531,8 @@ export interface DiffEditorProps {
   onStepDifference?: (dir: 1 | -1) => void;
   /** Delegates Next / Previous File across blocks in `CombinedDiffView`. */
   onStepFile?: (dir: 1 | -1) => void;
+  /** Files in the enclosing all-in-one comparison. */
+  analysisChange?: readonly DiffData[];
 }
 
 const VIEWER_OPTIONS = [
@@ -637,6 +640,7 @@ function TwoPaneDiff({
   onChunksChange,
   onStepDifference,
   onStepFile,
+  analysisChange,
   gitModes,
   metadataLoading,
 }: DiffEditorProps & { gitModes?: [string | null, string | null]; metadataLoading: boolean }) {
@@ -2538,7 +2542,55 @@ function TwoPaneDiff({
     // position beside it is the replacement, not what was clicked. The same
     // guard the commit-lines inclusion above uses.
     const originalRow = e.target instanceof Element && !!e.target.closest(".cm-diffChunkRows-deleted");
+    const analysisItems = () => {
+      const views = viewsRef.current;
+      if (!views || !hit || gitlink || metadataLoading || isDir) return [];
+      const target = e.target instanceof Element ? e.target : null;
+      const split = !!views.a;
+      const main = split ? (hit.side === "left" ? "a" : "b") : mainSide(views);
+      const hitSide: Side = hit.side === "left" ? "a" : "b";
+      const paneName = (side: Side) => ((side === "a") !== swapped ? "left" : "right");
+      const rows = !split && target ? unifiedCommitLines(hit.view, target, true) : null;
+      const selected = originalRow ? undefined : diffSelection(hit.view, line);
+      const selection = rows
+        ? {
+            ...(rows.old?.length ? { [paneName(opposite(main))]: rows.old } : {}),
+            ...(rows.current?.length ? { [paneName(main)]: rows.current } : {}),
+          }
+        : selected
+          ? { [paneName(hitSide)]: selected }
+          : {};
+      // Unified chunks are always original (A) to displayed document (B).
+      const a = split ? "a" : opposite(main);
+      const b = split ? "b" : main;
+      const aDoc = displayedDoc(views, a);
+      const bDoc = displayedDoc(views, b);
+      const oldLine = originalRow && target ? unifiedOriginalLine(hit.view, target) : undefined;
+      const offset = originalRow ? (oldLine === undefined ? null : aDoc.line(oldLine + 1).from) : pos;
+      const chunkSide = split ? main : originalRow ? "a" : "b";
+      const chunks = getChunks(hit.view.state)?.chunks ?? [];
+      const chunkIndex = offset === null ? -1 : chunkAt(chunks, chunkSide, offset, (chunkSide === "a" ? aDoc : bDoc).length);
+      const chunk = chunks[chunkIndex];
+      const hunk = chunk ? chunkLines(chunk, aDoc, bDoc) : null;
+      const group = (analysisChange ?? input_.chain)?.map((entry) =>
+        entry.path === input_.path && entry.left.type === input_.left.type && entry.right.type === input_.right.type
+          ? input_
+          : entry,
+      );
+      return diffMenuItems(
+        input_,
+        selection,
+        hunk
+          ? {
+              ...(hunk.fromA < hunk.toA ? { [paneName(a)]: [{ first: hunk.fromA, last: hunk.toA - 1 }] } : {}),
+              ...(hunk.fromB < hunk.toB ? { [paneName(b)]: [{ first: hunk.fromB, last: hunk.toB - 1 }] } : {}),
+            }
+          : {},
+        group ?? [],
+      );
+    };
     const groups = [
+      analysisItems(),
       ...(hit ? contribs.map((c) => c.contextMenuItems?.({ side: hit.side, line }) ?? []) : []),
       originalRow ? [] : findUsagesItems(hit, pos),
       inclusion,
@@ -2582,7 +2634,7 @@ function TwoPaneDiff({
             ]
           : []),
       ],
-    ].filter((g) => g.length);
+      ].filter((g) => g.length);
     if (!groups.length) return;
     e.preventDefault();
     showContextMenu(
