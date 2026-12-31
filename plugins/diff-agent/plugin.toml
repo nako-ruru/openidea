@@ -1,0 +1,15 @@
+id = "openidea.diff-agent"
+name = "Diff Agent"
+version = "0.1.0"
+description = "Review selected lines, a diff hunk, a file, or the full change with a new agent task."
+authors = ["OpenIDEA Contributors"]
+license = "MIT"
+engines.openidea = "^1.28"
+wasm = "dist/plugin.wasm"
+
+[capabilities]
+required = ["agents", "vcs.read"]
+
+[[contributes.commands]]
+id = "analyze"
+title = "Analyze Changes"
