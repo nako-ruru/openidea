@@ -5,8 +5,8 @@ wit_bindgen::generate!({
     generate_all,
 });
 
-use exports::openidea::plugin::{commands, lifecycle};
-use openidea::plugin::{agents, invocation::Invocation, types, vcs};
+use exports::openidea::plugin::{commands, event_handler, lifecycle};
+use openidea::plugin::{events, invocation::Invocation, types};
 
 struct DiffAgent;
 
@@ -30,5 +30,8 @@ impl commands::Guest for DiffAgent {
     }
 }
 
+impl event_handler::Guest for DiffAgent {
+    fn handle(_: Vec<events::Event>, _: &Invocation) {}
+}
 
 export!(DiffAgent);
