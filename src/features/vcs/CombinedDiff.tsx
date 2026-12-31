@@ -638,7 +638,7 @@ const Block = memo(function Block({
             onChunksChange={handleChunks}
             onStepDifference={onStepDifference}
             onStepFile={onStepFile}
-            analysisChange={items.map(({ data }) => data)}
+            analysisChange={items}
             fit
           />
         </div>
