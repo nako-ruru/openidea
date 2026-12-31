@@ -82,7 +82,9 @@ pub async fn plugin_run_command(
                 }
                 std::iter::once(&file.left).chain(file.middle.iter()).chain(std::iter::once(&file.right)).any(|side| {
                     match side {
-                        ide_plugin::DiffSide::Rev { path: Some(path), .. } => !PathBuf::from(path).starts_with(repository),
+                        ide_plugin::DiffInvocationSide::Rev { path: Some(path), .. } => {
+                            !PathBuf::from(path).starts_with(repository)
+                        }
                         _ => false,
                     }
                 })

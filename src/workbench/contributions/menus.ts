@@ -181,9 +181,9 @@ export interface MenuGroupContext {
 export interface DiffFileContext {
   path: string;
   repository: string | null;
-  left: import("@/bindings").DiffSide;
-  middle: import("@/bindings").DiffSide | null;
-  right: import("@/bindings").DiffSide;
+  left: import("@/bindings").DiffInvocationSide;
+  middle: import("@/bindings").DiffInvocationSide | null;
+  right: import("@/bindings").DiffInvocationSide;
 }
 
 export interface DiffRanges {

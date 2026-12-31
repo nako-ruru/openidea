@@ -54,7 +54,7 @@ pub struct Invocation {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum DiffSide {
+pub enum DiffInvocationSide {
     Rev { rev: String, path: Option<String> },
     Worktree,
     File { path: String },
@@ -74,9 +74,9 @@ pub struct DiffLineRange {
 pub struct DiffFileContext {
     pub path: String,
     pub repository: Option<String>,
-    pub left: DiffSide,
-    pub middle: Option<DiffSide>,
-    pub right: DiffSide,
+    pub left: DiffInvocationSide,
+    pub middle: Option<DiffInvocationSide>,
+    pub right: DiffInvocationSide,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]

@@ -2105,16 +2105,16 @@ impl invocation::HostInvocation for StoreData {
         let Some(context) = self.invocation.diff.as_ref() else {
             return Ok(None);
         };
-        fn side(side: &crate::DiffSide) -> invocation::DiffSide {
+        fn side(side: &crate::DiffInvocationSide) -> invocation::DiffSide {
             match side {
-                crate::DiffSide::Rev { rev, path } => invocation::DiffSide::Rev(invocation::DiffRevision {
+                crate::DiffInvocationSide::Rev { rev, path } => invocation::DiffSide::Rev(invocation::DiffRevision {
                     rev: rev.clone(),
                     path: path.clone(),
                 }),
-                crate::DiffSide::Worktree => invocation::DiffSide::Worktree,
-                crate::DiffSide::File { path } => invocation::DiffSide::File(path.clone()),
-                crate::DiffSide::Absent => invocation::DiffSide::Absent,
-                crate::DiffSide::Unavailable => invocation::DiffSide::Unavailable,
+                crate::DiffInvocationSide::Worktree => invocation::DiffSide::Worktree,
+                crate::DiffInvocationSide::File { path } => invocation::DiffSide::File(path.clone()),
+                crate::DiffInvocationSide::Absent => invocation::DiffSide::Absent,
+                crate::DiffInvocationSide::Unavailable => invocation::DiffSide::Unavailable,
             }
         }
         fn file(file: &crate::DiffFileContext) -> invocation::DiffFileContext {

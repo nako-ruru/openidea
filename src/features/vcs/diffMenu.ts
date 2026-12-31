@@ -4,13 +4,13 @@ import type {
   DiffFileContext,
   DiffLineRange,
   DiffRanges,
-  DiffSide as InvocationSide,
+  DiffInvocationSide,
 } from "@/bindings";
 import { menuGroupItems, type DiffContext } from "@/workbench/contributions";
 import { diffSideSource, type DiffData, type DiffSide } from "./diffInput";
 import { repoOf } from "./store";
 
-function source(side: DiffSide): InvocationSide {
+function source(side: DiffSide): DiffInvocationSide {
   const origin = diffSideSource(side);
   switch (origin.type) {
     case "rev":
