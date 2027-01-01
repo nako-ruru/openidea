@@ -13,3 +13,35 @@ required = ["agents", "vcs.read"]
 [[contributes.commands]]
 id = "analyze"
 title = "Analyze Changes"
+
+[[contributes.menus]]
+menu = "diff.context"
+command = "analyze"
+when = "diffScope == selection"
+
+[[contributes.commands]]
+id = "analyze-hunk"
+title = "Analyze Current Hunk"
+
+[[contributes.menus]]
+menu = "diff.context"
+command = "analyze-hunk"
+when = "diffScope == hunk"
+
+[[contributes.commands]]
+id = "analyze-file"
+title = "Analyze File Changes"
+
+[[contributes.menus]]
+menu = "diff.context"
+command = "analyze-file"
+when = "diffScope == file"
+
+[[contributes.commands]]
+id = "analyze-change"
+title = "Analyze Change Group"
+
+[[contributes.menus]]
+menu = "diff.context"
+command = "analyze-change"
+when = "diffScope == change && diffHasChange"

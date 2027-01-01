@@ -19,21 +19,23 @@ impl lifecycle::Guest for DiffAgent {
 }
 
 impl commands::Guest for DiffAgent {
-    fn run(id: String, invocation: &Invocation, _: Option<String>) -> Result<Option<String>, types::Error> {
-        if id != "analyze" {
-            return Err(types::Error::NotFound(id));
-        }
+    fn run(id: String, invocation: &Invocation, provider: Option<String>) -> Result<Option<String>, types::Error> {
+        let scope = match id.as_str() {
+            "analyze" => "selection",
+            "analyze-hunk" => "hunk",
+            "analyze-file" => "file",
+            "analyze-change" => "change",
+            _ => return Err(types::Error::NotFound(id)),
+        };
         let Some(diff) = invocation.diff() else {
             return Err(types::Error::Invalid("This command requires a diff context menu".into()));
         };
+        if diff.scope != scope {
+            return Err(types::Error::Invalid("The diff scope does not match the requested action".into()));
+        }
         let prompt = review_prompt(&diff);
-        let provider = agents::providers()
-            .map_err(|error| types::Error::Invalid(format!("could not list available agent providers: {error:?}")))?
-            .into_iter()
-            .next()
-            .ok_or_else(|| types::Error::Invalid("No agent provider is available for diff review".into()))?;
         agents::start_task(&agents::NewTask {
-            provider: provider.id,
+            provider: provider.as_deref().map(str::trim).filter(|id| !id.is_empty()).unwrap_or("codex").into(),
             prompt,
             fork: None,
         })
@@ -50,6 +52,9 @@ fn review_prompt(diff: &DiffContext) -> String {
 
     for file in relevant_files(diff) {
         prompt.push_str(&format!("File: {}\n", file.path));
+        if let Some(repository) = &file.repository {
+            prompt.push_str(&format!("  Repository: {repository}\n"));
+        }
         append_ranges(
             &mut prompt,
             "left",
@@ -106,7 +111,10 @@ fn side_ranges<'a>(ranges: &'a DiffRanges, side: &str) -> Vec<&'a DiffLineRange>
 
 fn append_ranges(prompt: &mut String, label: &str, source: &DiffSide, ranges: Vec<&DiffLineRange>) {
     let description = match source {
-        DiffSide::Rev(revision) => format!("revision {}", revision.rev),
+        DiffSide::Rev(revision) => match &revision.path {
+            Some(path) => format!("revision {} at {path}", revision.rev),
+            None => format!("revision {}", revision.rev),
+        },
         DiffSide::Worktree => "working tree".into(),
         DiffSide::File(path) => format!("file {path}"),
         DiffSide::Absent => "absent".into(),
