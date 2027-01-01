@@ -6,7 +6,7 @@ wit_bindgen::generate!({
 });
 
 use exports::openidea::plugin::{commands, event_handler, lifecycle};
-use openidea::plugin::{events, invocation::Invocation, types};
+use openidea::plugin::{agents, events, invocation::{DiffContext, DiffFileContext, DiffLineRange, DiffRanges, DiffSide, Invocation}, types};
 
 struct DiffAgent;
 
@@ -26,7 +26,153 @@ impl commands::Guest for DiffAgent {
         let Some(diff) = invocation.diff() else {
             return Err(types::Error::Invalid("This command requires a diff context menu".into()));
         };
-        Err(types::Error::Invalid(format!("captured {} diff; choose an available agent provider to review it", diff.scope)))
+        let prompt = review_prompt(&diff);
+        let provider = agents::providers()
+            .map_err(|error| types::Error::Invalid(format!("could not list available agent providers: {error:?}")))?
+            .into_iter()
+            .next()
+            .ok_or_else(|| types::Error::Invalid("No agent provider is available for diff review".into()))?;
+        agents::start_task(&agents::NewTask {
+            provider: provider.id,
+            prompt,
+            fork: None,
+        })
+        .map_err(|error| types::Error::Invalid(format!("could not open an agent review draft: {error:?}")))?;
+        Ok(None)
+    }
+}
+
+fn review_prompt(diff: &DiffContext) -> String {
+    let mut prompt = format!(
+        "Review the {} scope of this diff. Do not edit files. Identify correctness bugs, regressions, security issues, and missing tests. Prioritize actionable findings and cite file paths and line numbers.\n\n",
+        diff.scope
+    );
+
+    for file in relevant_files(diff) {
+        prompt.push_str(&format!("File: {}\n", file.path));
+        append_ranges(
+            &mut prompt,
+            "left",
+            &file.left,
+            review_ranges(diff, file, "left"),
+        );
+        if let Some(middle) = &file.middle {
+            append_ranges(
+                &mut prompt,
+                "middle",
+                middle,
+                review_ranges(diff, file, "middle"),
+            );
+        }
+        append_ranges(
+            &mut prompt,
+            "right",
+            &file.right,
+            review_ranges(diff, file, "right"),
+        );
+        prompt.push('\n');
+    }
+
+    prompt.push_str("Review the changed lines in the listed files. The diff sides and zero-based ranges identify the relevant changes; use one-based line numbers when reporting findings.");
+    prompt
+}
+
+fn relevant_files(diff: &DiffContext) -> Vec<&DiffFileContext> {
+    if diff.scope == "change" && !diff.files.is_empty() {
+        diff.files.iter().collect()
+    } else {
+        vec![&diff.file]
+    }
+}
+
+fn review_ranges<'a>(diff: &'a DiffContext, file: &DiffFileContext, side: &str) -> Vec<&'a DiffLineRange> {
+    if file.path != diff.file.path {
+        return Vec::new();
+    }
+    match diff.scope.as_str() {
+        "selection" => side_ranges(&diff.selection, side),
+        "hunk" => side_ranges(&diff.hunk, side),
+        _ => Vec::new(),
+    }
+}
+
+fn side_ranges<'a>(ranges: &'a DiffRanges, side: &str) -> Vec<&'a DiffLineRange> {
+    match side {
+        "left" => ranges.left.iter().collect(),
+        "middle" => ranges.middle.iter().collect(),
+        _ => ranges.right.iter().collect(),
+    }
+}
+
+fn append_ranges(prompt: &mut String, label: &str, source: &DiffSide, ranges: Vec<&DiffLineRange>) {
+    let description = match source {
+        DiffSide::Rev(revision) => format!("revision {}", revision.rev),
+        DiffSide::Worktree => "working tree".into(),
+        DiffSide::File(path) => format!("file {path}"),
+        DiffSide::Absent => "absent".into(),
+        DiffSide::Unavailable => "unavailable".into(),
+    };
+    let ranges = ranges.into_iter().map(|range| format!("{}-{}", range.first, range.last)).collect::<Vec<_>>();
+    if ranges.is_empty() {
+        prompt.push_str(&format!("  {label}: {description}\n"));
+    } else {
+        prompt.push_str(&format!("  {label}: {description}, zero-based changed lines {}\n", ranges.join(", ")));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str) -> DiffFileContext {
+        DiffFileContext {
+            path: path.into(),
+            repository: Some("C:/repo".into()),
+            left: DiffSide::Rev(openidea::plugin::invocation::DiffRevision { rev: "HEAD".into(), path: None }),
+            middle: None,
+            right: DiffSide::Worktree,
+        }
+    }
+
+    fn context(scope: &str) -> DiffContext {
+        DiffContext {
+            scope: scope.into(),
+            file: file("src/main.rs"),
+            selection: DiffRanges {
+                left: vec![DiffLineRange { first: 2, last: 4 }],
+                middle: vec![],
+                right: vec![DiffLineRange { first: 5, last: 7 }],
+            },
+            hunk: DiffRanges {
+                left: vec![DiffLineRange { first: 0, last: 9 }],
+                middle: vec![],
+                right: vec![DiffLineRange { first: 1, last: 10 }],
+            },
+            files: vec![file("src/main.rs"), file("src/lib.rs")],
+        }
+    }
+
+    #[test]
+    fn selected_scope_preserves_side_specific_ranges() {
+        let prompt = review_prompt(&context("selection"));
+        assert!(prompt.contains("left: revision HEAD, zero-based changed lines 2-4"));
+        assert!(prompt.contains("right: working tree, zero-based changed lines 5-7"));
+        assert!(!prompt.contains("0-9"));
+    }
+
+    #[test]
+    fn hunk_scope_uses_hunk_ranges() {
+        let prompt = review_prompt(&context("hunk"));
+        assert!(prompt.contains("left: revision HEAD, zero-based changed lines 0-9"));
+        assert!(prompt.contains("right: working tree, zero-based changed lines 1-10"));
+    }
+
+    #[test]
+    fn change_scope_lists_every_file_without_reusing_clicked_file_ranges() {
+        let prompt = review_prompt(&context("change"));
+        assert!(prompt.contains("File: src/main.rs"));
+        assert!(prompt.contains("File: src/lib.rs"));
+        assert_eq!(prompt.matches("zero-based changed lines").count(), 0);
     }
 }
 
